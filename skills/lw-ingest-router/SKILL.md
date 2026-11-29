@@ -21,7 +21,7 @@ each input needs exactly one of them:
 
 | Route | What it does | Who commits |
 |---|---|---|
-| **notes** (`lw-notes-ingest/GUIDE.md`) | moves the user's own note into `notes/`, fixes images and title so nothing is lost, ingests, **commits by itself** (accepted by default: the user wrote it), moves the original to `.trash/`, writes a revision page | you, inside the guide, without asking |
+| **notes** (`lw-notes-ingest/GUIDE.md`) | moves the user's own note into `notes/`, fixes images and title so nothing is lost, corrects factual mistakes in the note and lists each one for the user, ingests, **commits by itself** (accepted by default: the user wrote it), moves the original to `.trash/`, writes a revision page | you, inside the guide, without asking |
 | **source** (`lw-ingest/GUIDE.md`) | ingests an outside source as-is; you stage the pages, then move the original file to `.trash/` | **the user** reviews and commits (`lw tui` → Review) |
 | **store** (`lw storage add`, notes guide Step 2c) | keeps a file byte for byte in `storage/`, not parsed, not in the wiki; the original moves to `.trash/` | nothing to commit |
 

@@ -19,6 +19,7 @@ The whole run, end to end:
    `V/.trash/` (Step 2c).
    A chat export the note links to stays where it is: it is the note's **companion** (Step 2d), not a note.
 2. **Preflight** (Step 3): fix images and titles so lw's copy is complete.
+   **Correct** (Step 3b): fix factual mistakes in the note itself, before lw copies it, and list each one for the user.
 3. **Prepare** (Step 4): companions first, into `raw/articles/`; then a link to each one goes into the note beside
    its chat URL; then `lw ingest --prepare` copies each note to `raw/notes/` and its images to `raw/assets/`, in the
    same changeset.
@@ -49,9 +50,10 @@ lw's extractor has two silent traps that this guide exists to catch:
    prints as `FIX  title: …`, changing the one embed the preflight prints as `FIX  embed: <old> -> <new>`,
    `LW storage add` of an `.html` file the user named followed by moving its original into `V/.trash/` (Step 2c),
    appending ` ([[<raw path without .md>|saved chat]])` right after a companion's chat URL in the note (Step 4b),
+   the corrections Step 3b allows, each one recorded for the report,
    and, in Step 7 only, moving a companion's original into `V/.trash/`, and moving an ingested note and its images into `V/.trash/`. **Every move is a `SKILL_DIR/safe_move.py`
    call** (see *How files are moved*), never `mv`, `cp` or `rm`. Outside the vault you write only the summary file
-   (Step 8). Never fix typos, rename files yourself, or rewrite other links: a cleanup goes to `.trash/` (Obsidian's
+   (Step 8). Outside Step 3b, never edit the note's text; never rename files yourself or rewrite other links: a cleanup goes to `.trash/` (Obsidian's
    own trash folder, which lw sync git-ignores), where the user can still recover it.
 3. **Never ingest a note the preflight marks `ASK` or `FIX`.** Fix it or get the user's decision first. A bad ingest
    cannot be repaired by re-ingesting.
@@ -253,6 +255,39 @@ the next `lw sync`, that note can come back as a sync conflict.
 
 Do not continue until every note you are about to ingest is `READY`.
 
+## Step 3b: correct mistakes in the note (fix, then tell)
+
+The user writes these notes to learn, so a wrong fact must not reach the wiki or their revision. Read every `READY`
+note in full, its images included (the images often show the right answer the typed text gets wrong). **When you
+find a mistake, fix it directly in the note; do not ask first.** It has to happen now: Step 4 copies the note into
+`raw/`, which can never be edited, so a correction made after that point never reaches the raw copy.
+
+**Fix** what is wrong, not what is merely worded differently:
+
+- a wrong fact, definition or term (`PTK = pairwise transmit key` → `transient`; insurance named as a compensating
+  control, when it is risk transfer)
+- wrong steps or a wrong order (a handshake message in the wrong step)
+- a wrong command, flag, port, protocol, number or formula
+- a misspelled technical name (`srever`, `passowrd`, `WAP 2` meaning WPA2) and a typo that changes the meaning
+
+**Leave alone:** grammar and phrasing that are understandable (the note is in the user's voice), formatting,
+missing coverage, opinions, anything inside a pasted command output or log, URLs, embeds and links. Do not add new
+material: a correction replaces the wrong words, nothing more.
+
+**How to fix:** the smallest edit that makes the statement right, in place, in the user's style. Fix only what you
+are sure of: a standard, well-established fact you could cite. When you are not sure (a claim that depends on a
+version, a vendor, or a setup you cannot see), do not edit: list it under *Possible mistakes* in the report, with
+what you think and why.
+
+Record each correction as you make it: the note, the line (or section heading), the text **before**, the text
+**after**, and one sentence on **why** the old text was wrong. Then rerun the preflight on each edited note: it must
+still say `READY` (a correction must not touch a title or an embed).
+
+The wiki pages in Step 5 are built from the corrected text, so they state the right fact plainly; do not repeat the
+mistake on the page. The corrections go to the user in the report (Step 9) and in the revision page (Step 8). Like a
+`title:` line, a correction is an edit to the user's note: if the phone edits the same note before the next
+`lw sync`, it can come back as a sync conflict.
+
 ## Step 4: prepare
 
 **4a. Companions first** (skip when there are none). The note's link needs their raw paths, which only the brief
@@ -415,7 +450,7 @@ valid result. Order topics so a later one can build on an earlier one. `TOPIC_ID
 | `commands` (optional) | each command or snippet verbatim, HTML-escaped, with one line on what it does |
 | `figures` (optional) | the images that carry information; `FIGURE_SRC` is `file://` + the absolute path `V/raw/assets/<name>`; a caption saying what it shows |
 | `qa` (2 to 4) | questions the notes answer, to test recall; the answer in one or two sentences |
-| `caveat` (optional) | when a page went in as `confidence: low`, or the note guesses: say what is unverified |
+| `caveat` (optional) | when a page went in as `confidence: low`, or the note guesses: say what is unverified. Also each Step 3b correction in this topic, as `You wrote "<before>"; correct: "<after>" (<why>)`, so the revision shows what was learned wrong |
 | `page`, `source` | the wiki page paths and `raw/notes/` paths behind the topic |
 
 **Filling rules:** replace every `{{…}}`, copy each `repeat:` block once per item, delete an `optional:` block whole
@@ -435,6 +470,10 @@ Report in this shape, short:
 - **Moved before ingest:** each `MOVE` and `FIX` move (`from -> FINAL path`, and whether it was `moved`, `replaced`
   or `renamed`), including notes and images moved in from outside the vault, and each `title:` and `embed:` edit you
   made.
+- **Corrected (Step 3b):** every fix, one per line, so the user can see where the error was and what is right:
+  `<note> › <line or section>: "<before>" -> "<after>" (<why the old text was wrong>)`. Then **Possible mistakes:**
+  each doubtful claim you did not change, with what you think is right and why. Write "none" when there were none,
+  so the user knows the check ran.
 - **Companions:** each chat export saved with a note (`raw/articles/<slug>.md`, the note it is linked from, and
   where its original went), and each chat URL in a note that had no export.
 - **Stored:** each HTML file kept with `lw storage add` (its storage name), and where its original went
