@@ -523,6 +523,39 @@ func (e *Engine) Append(op Op) (string, error) {
 		return "", err
 	}
 
+	stagedOp, err := e.prepareAndStageOp(c, op)
+	if err != nil {
+		return "", err
+	}
+
+	if err := e.persistAndPublish(c); err != nil {
+		return "", fmt.Errorf("stage: append: %w", err)
+	}
+
+	if err := e.appendJournal(Event{
+		TS:        e.now().UTC(),
+		Kind:      EvOpProposed,
+		Changeset: c.ID,
+		Op:        stagedOp.ID,
+		Actor:     c.Author,
+		Paths:     opTouches(stagedOp),
+	}); err != nil {
+		// changeset.json already carries the op and the cache was already
+		// published with it, so cache and disk agree — nothing to undo.
+		// The error still reports: the journal is the audit trail, and an
+		// op_proposed that never landed is a pre-existing inconsistency
+		// this method does not widen.
+		return "", fmt.Errorf("stage: append: %w", err)
+	}
+
+	return stagedOp.ID, nil
+}
+
+// prepareAndStageOp validates op against c's projection, stores its content in
+// the CAS, captures source SHAs, draws op IDs, appends it to c.Ops, and
+// recomputes c.Checks. The caller holds writeMu and owns c as a private copy.
+// A failure leaves c's Ops, Checks, disk, cache, and journal untouched.
+func (e *Engine) prepareAndStageOp(c *Changeset, op Op) (Op, error) {
 	// cv is the vault this op is validated — and, for rename_page and
 	// merge_pages, whose cascade is built — against. For the first op of
 	// any changeset cascadeBase returns e.vault itself, so every
@@ -555,20 +588,20 @@ func (e *Engine) Append(op Op) (string, error) {
 		// unpatched copy to To.
 		for _, f := range froms {
 			if f != "" && !e.vault.Exists(f) {
-				return "", fmt.Errorf("%w: %s: source %s does not exist in the working tree; commit the op that produces it first", ErrValidation, op.Kind, f)
+				return Op{}, fmt.Errorf("%w: %s: source %s does not exist in the working tree; commit the op that produces it first", ErrValidation, op.Kind, f)
 			}
 			if hit, ok := liveContentOpFor(c.Live(), f); ok {
-				return "", fmt.Errorf("%w: %s: source %s has a live content op in this changeset (%s, %s); commit the changeset first, or drop that op and re-propose", ErrValidation, op.Kind, f, hit.ID, hit.Kind)
+				return Op{}, fmt.Errorf("%w: %s: source %s has a live content op in this changeset (%s, %s); commit the changeset first, or drop that op and re-propose", ErrValidation, op.Kind, f, hit.ID, hit.Kind)
 			}
 		}
 
 		var err error
 		if cv, err = e.cascadeBase(c.Live()); err != nil {
-			return "", fmt.Errorf("stage: append: %w", err)
+			return Op{}, fmt.Errorf("stage: append: %w", err)
 		}
 		cascade, err := buildCascade(cv, froms, op.To)
 		if err != nil {
-			return "", fmt.Errorf("stage: append: %w", err)
+			return Op{}, fmt.Errorf("stage: append: %w", err)
 		}
 		op.Cascade = cascade
 	case OpMoveRaw:
@@ -576,22 +609,22 @@ func (e *Engine) Append(op Op) (string, error) {
 		// any live op, and the move is built from the working tree, since
 		// Commit moves the committed file.
 		if op.From == "" || !e.vault.Exists(op.From) {
-			return "", fmt.Errorf("%w: move_raw: source %s does not exist in the working tree; commit the op that produces it first", ErrValidation, op.From)
+			return Op{}, fmt.Errorf("%w: move_raw: source %s does not exist in the working tree; commit the op that produces it first", ErrValidation, op.From)
 		}
 		for _, l := range c.Live() {
 			if hit, ok := liveContentOpFor([]Op{l}, op.From); ok {
-				return "", fmt.Errorf("%w: move_raw: source %s has a live content op in this changeset (%s, %s); commit the changeset first", ErrValidation, op.From, hit.ID, hit.Kind)
+				return Op{}, fmt.Errorf("%w: move_raw: source %s has a live content op in this changeset (%s, %s); commit the changeset first", ErrValidation, op.From, hit.ID, hit.Kind)
 			}
 			if l.Kind == OpMoveRaw && (l.From == op.From || l.To == op.To) {
-				return "", fmt.Errorf("%w: move_raw: %s already has a staged move in this changeset (%s)", ErrValidation, op.From, l.ID)
+				return Op{}, fmt.Errorf("%w: move_raw: %s already has a staged move in this changeset (%s)", ErrValidation, op.From, l.ID)
 			}
 		}
 		var err error
 		if cv, err = e.cascadeBase(c.Live()); err != nil {
-			return "", fmt.Errorf("stage: append: %w", err)
+			return Op{}, fmt.Errorf("stage: append: %w", err)
 		}
 		if err := prepareMoveRaw(&op, e.vault, cv); err != nil {
-			return "", fmt.Errorf("stage: append: %w", err)
+			return Op{}, fmt.Errorf("stage: append: %w", err)
 		}
 	case OpCreatePage, OpPatchPage:
 		// Root-file patches are the exception (020 T-A): rootfile
@@ -609,7 +642,7 @@ func (e *Engine) Append(op Op) (string, error) {
 		}
 		var err error
 		if cv, err = e.cascadeBase(c.Live()); err != nil {
-			return "", fmt.Errorf("stage: append: %w", err)
+			return Op{}, fmt.Errorf("stage: append: %w", err)
 		}
 	}
 
@@ -618,7 +651,7 @@ func (e *Engine) Append(op Op) (string, error) {
 	// already-exists/basename-collision refusals must say when their
 	// blocker exists only in that staged state.
 	if err := validateOpForAppend(op, cv, e.vault, cv.Schema()); err != nil {
-		return "", err
+		return Op{}, err
 	}
 	if op.Kind == OpIngestSource {
 		for _, prev := range c.Live() {
@@ -626,15 +659,15 @@ func (e *Engine) Append(op Op) (string, error) {
 				continue
 			}
 			if op.Before != "" && prev.Path == op.Path {
-				return "", fmt.Errorf("%w: ingest_source: %s already has a staged attach in this changeset (%s)", ErrValidation, op.Path, prev.ID)
+				return Op{}, fmt.Errorf("%w: ingest_source: %s already has a staged attach in this changeset (%s)", ErrValidation, op.Path, prev.ID)
 			}
 			if op.OriginalPath != "" && prev.OriginalPath == op.OriginalPath {
-				return "", fmt.Errorf("%w: ingest_source: original_path %s already exists (staged in this changeset by %s)", ErrValidation, op.OriginalPath, prev.ID)
+				return Op{}, fmt.Errorf("%w: ingest_source: original_path %s already exists (staged in this changeset by %s)", ErrValidation, op.OriginalPath, prev.ID)
 			}
 			for _, pa := range prev.Assets {
 				for _, a := range op.Assets {
 					if a.Path != "" && a.Path == pa.Path {
-						return "", fmt.Errorf("%w: ingest_source: asset %s already exists (staged in this changeset by %s)", ErrValidation, a.Path, prev.ID)
+						return Op{}, fmt.Errorf("%w: ingest_source: asset %s already exists (staged in this changeset by %s)", ErrValidation, a.Path, prev.ID)
 					}
 				}
 			}
@@ -653,15 +686,15 @@ func (e *Engine) Append(op Op) (string, error) {
 	// made create_page validate against the projection too — create_page.
 	if op.Kind == OpRenamePage || op.Kind == OpMergePages || op.Kind == OpCreatePage {
 		if err := checkNewWriterOneWriter(e.vault, op); err != nil {
-			return "", err
+			return Op{}, err
 		}
 	}
 
 	if err := e.storeOpContent(&op); err != nil {
-		return "", fmt.Errorf("stage: append: %w", err)
+		return Op{}, fmt.Errorf("stage: append: %w", err)
 	}
 	if err := e.captureSourceSHAs(&op); err != nil {
-		return "", fmt.Errorf("stage: append: %w", err)
+		return Op{}, fmt.Errorf("stage: append: %w", err)
 	}
 
 	// The id draw is one openMu critical section (A-803: the counter is
@@ -669,7 +702,7 @@ func (e *Engine) Append(op Op) (string, error) {
 	// writeMu). The op is inserted into the private copy below — the cache
 	// only sees it at the persist.
 	if err := e.drawAppendIDs(c, &op); err != nil {
-		return "", err
+		return Op{}, err
 	}
 	c.Ops = append(c.Ops, op)
 
@@ -678,31 +711,10 @@ func (e *Engine) Append(op Op) (string, error) {
 	// nothing, which is what the old unstage step was for.
 	checks, err := e.recomputeChecks(c)
 	if err != nil {
-		return "", fmt.Errorf("stage: append: %w", err)
+		return Op{}, fmt.Errorf("stage: append: %w", err)
 	}
 	c.Checks = checks
-
-	if err := e.persistAndPublish(c); err != nil {
-		return "", fmt.Errorf("stage: append: %w", err)
-	}
-
-	if err := e.appendJournal(Event{
-		TS:        e.now().UTC(),
-		Kind:      EvOpProposed,
-		Changeset: c.ID,
-		Op:        op.ID,
-		Actor:     c.Author,
-		Paths:     opTouches(op),
-	}); err != nil {
-		// changeset.json already carries the op and the cache was already
-		// published with it, so cache and disk agree — nothing to undo.
-		// The error still reports: the journal is the audit trail, and an
-		// op_proposed that never landed is a pre-existing inconsistency
-		// this method does not widen.
-		return "", fmt.Errorf("stage: append: %w", err)
-	}
-
-	return op.ID, nil
+	return op, nil
 }
 
 // DropHunk marks the hunk hunkID of op opID as dropped, recomputes that
@@ -1045,7 +1057,12 @@ func (e *Engine) rejectLocked(reason string) (string, error) {
 		return "", err
 	}
 	defer e.writeMu.Unlock()
+	return e.rejectWriteLocked(reason)
+}
 
+// rejectWriteLocked moves the open changeset from open/<id> to rejected/<id>
+// and journals changeset_rejected. The caller holds writeMu.
+func (e *Engine) rejectWriteLocked(reason string) (string, error) {
 	c, err := e.currentOpen()
 	if err != nil {
 		return "", err

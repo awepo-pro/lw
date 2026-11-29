@@ -6,8 +6,10 @@ package stage
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -38,6 +40,9 @@ var revertHistoryPathPattern = regexp.MustCompile(`^log(-\d{4})?\.md$`)
 // recorded, never dropped silently, in both the reverted journal event's
 // Data field and the changeset's Intent (D-BZ).
 func (e *Engine) Revert(commitID string) (*Changeset, error) {
+	if err := e.checkCommitMovedRaw(commitID); err != nil {
+		return nil, err
+	}
 	predID, err := predecessorCommitID(commitID)
 	if err != nil {
 		return nil, fmt.Errorf("stage: revert %s: %w", commitID, err)
@@ -384,6 +389,49 @@ func (e *Engine) buildRevertOps(commitID string, prev, cur Snapshot, renames []r
 	}
 
 	return ops, skipped, nil
+}
+
+// checkCommitMovedRaw checks if commitID's committed changeset contains any
+// move_raw ops. If so, Revert cannot invert it and returns a descriptive error
+// instructing the user how to move it back.
+func (e *Engine) checkCommitMovedRaw(commitID string) error {
+	events, err := e.journal.Query(Filter{Kinds: []EventKind{EvCommitEnd, EvCommitBegin}})
+	if err != nil {
+		return fmt.Errorf("stage: revert %s: %w", commitID, err)
+	}
+	seenCS := make(map[string]bool)
+	for _, ev := range events {
+		if ev.Commit != commitID || ev.Changeset == "" || seenCS[ev.Changeset] {
+			continue
+		}
+		seenCS[ev.Changeset] = true
+		csBytes, err := os.ReadFile(filepath.Join(e.changesetCommittedDir(), ev.Changeset, "changeset.json"))
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return fmt.Errorf("stage: revert %s: %w", commitID, err)
+		}
+		var cs Changeset
+		if err := json.Unmarshal(csBytes, &cs); err != nil {
+			return fmt.Errorf("stage: revert %s: %w", commitID, err)
+		}
+		var lines []string
+		for _, op := range cs.Live() {
+			if op.Kind == OpMoveRaw {
+				fromDir := path.Dir(op.From)
+				if !strings.HasSuffix(fromDir, "/") {
+					fromDir += "/"
+				}
+				lines = append(lines, fmt.Sprintf("revert: commit %s moved %s -> %s; lw revert cannot undo a raw move: run lw raw mv %s %s and commit",
+					commitID, op.From, op.To, op.To, fromDir))
+			}
+		}
+		if len(lines) > 0 {
+			return errors.New(strings.Join(lines, "\n"))
+		}
+	}
+	return nil
 }
 
 var rawAssetLinkRE = regexp.MustCompile(`(?:\.\./\.\./raw/assets/|raw/assets/)([a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+)`)

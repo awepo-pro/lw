@@ -74,6 +74,123 @@ func (e *Engine) OpenOrJoin(intent string, a Author) (cs *Changeset, joined bool
 	return c.clone(), true, nil
 }
 
+// OpenOrJoinAppend opens a new changeset or joins an existing one, and appends
+// op atomically under a single write lock.
+//
+// When no changeset is open: behaves as OpenOrJoin followed by Append(op). If
+// the op is refused or anything fails before or during persist, the changeset
+// opened by this call is rejected with reason "<intent> failed: <err>" so
+// nothing remains open.
+//
+// When a changeset is open: validates and appends op against a private copy
+// whose Intent is joinIntents(old, intent); persists once (intent and op
+// together) and journals changeset_joined followed by op_proposed. If the op
+// is refused or anything fails before persist, nothing changes: changeset.json
+// is byte-identical, no journal event is written, and the cache is unchanged.
+//
+// Returns the published changeset clone, whether it was joined, and the new
+// op ID.
+func (e *Engine) OpenOrJoinAppend(intent string, a Author, op Op) (cs *Changeset, joined bool, opID string, err error) {
+	if err := e.lockWriter(); err != nil {
+		return nil, false, "", err
+	}
+	var (
+		rejectedID   string
+		rejectReason string
+	)
+	defer func() {
+		if rejectedID != "" {
+			e.fireTerminal(TerminalEvent{
+				Kind:      terminalReject,
+				Changeset: rejectedID,
+				Message:   rejectReason,
+			})
+		}
+	}()
+	defer e.writeMu.Unlock()
+
+	openDir := e.changesetOpenDir()
+	entries, err := os.ReadDir(openDir)
+	if err != nil {
+		return nil, false, "", fmt.Errorf("stage: open changeset: %w", err)
+	}
+
+	if len(entries) == 0 {
+		c, err := e.openChangesetWriteLocked(intent, a)
+		if err != nil {
+			return nil, false, "", err
+		}
+
+		stagedOp, err := e.prepareAndStageOp(c, op)
+		if err != nil {
+			rejectReason = fmt.Sprintf("%s failed: %v", intent, err)
+			if rejID, rejErr := e.rejectWriteLocked(rejectReason); rejErr == nil {
+				rejectedID = rejID
+			}
+			return nil, false, "", err
+		}
+
+		if err := e.persistAndPublish(c); err != nil {
+			rejectReason = fmt.Sprintf("%s failed: %v", intent, err)
+			if rejID, rejErr := e.rejectWriteLocked(rejectReason); rejErr == nil {
+				rejectedID = rejID
+			}
+			return nil, false, "", fmt.Errorf("stage: append: %w", err)
+		}
+
+		if err := e.appendJournal(Event{
+			TS:        e.now().UTC(),
+			Kind:      EvOpProposed,
+			Changeset: c.ID,
+			Op:        stagedOp.ID,
+			Actor:     c.Author,
+			Paths:     opTouches(stagedOp),
+		}); err != nil {
+			return nil, false, "", fmt.Errorf("stage: append: %w", err)
+		}
+
+		return c.clone(), false, stagedOp.ID, nil
+	}
+
+	c, err := e.writerOpen()
+	if err != nil {
+		return nil, false, "", fmt.Errorf("stage: join changeset: %w", err)
+	}
+	c.Intent = joinIntents(c.Intent, intent)
+
+	stagedOp, err := e.prepareAndStageOp(c, op)
+	if err != nil {
+		return nil, false, "", err
+	}
+
+	if err := e.persistAndPublish(c); err != nil {
+		return nil, false, "", fmt.Errorf("stage: join changeset: %w", err)
+	}
+
+	if err := e.appendJournal(Event{
+		TS:        e.now().UTC(),
+		Kind:      EvChangesetJoined,
+		Changeset: c.ID,
+		Actor:     a,
+		Message:   intent,
+	}); err != nil {
+		return nil, false, "", fmt.Errorf("stage: join changeset: %w", err)
+	}
+
+	if err := e.appendJournal(Event{
+		TS:        e.now().UTC(),
+		Kind:      EvOpProposed,
+		Changeset: c.ID,
+		Op:        stagedOp.ID,
+		Actor:     c.Author,
+		Paths:     opTouches(stagedOp),
+	}); err != nil {
+		return nil, false, "", fmt.Errorf("stage: append: %w", err)
+	}
+
+	return c.clone(), true, stagedOp.ID, nil
+}
+
 // joinIntents appends the joining verb's intent to the open changeset's
 // existing one as " + <intent>", the whole result bounded to
 // maxIntentRunes runes with a trailing "…" marking the cut — the same

@@ -90,16 +90,12 @@ func cmdRawMove(args []string) error {
 	if rationale == "" {
 		rationale = fmt.Sprintf("move %s to %s", from, to)
 	}
-	cs, joined, err := e.OpenOrJoin(fmt.Sprintf("raw mv %s -> %s", from, to), stage.Author{Kind: "human"})
+	cs, joined, opID, err := e.OpenOrJoinAppend(
+		fmt.Sprintf("raw mv %s -> %s", from, to),
+		stage.Author{Kind: "human"},
+		stage.Op{Kind: stage.OpMoveRaw, From: from, To: to, Rationale: rationale},
+	)
 	if err != nil {
-		return fmt.Errorf("open changeset: %w", err)
-	}
-	opID, err := e.Append(stage.Op{Kind: stage.OpMoveRaw, From: from, To: to, Rationale: rationale})
-	if err != nil {
-		if !joined {
-			// Nothing else is in a changeset this command opened.
-			_ = e.Reject("lw raw mv failed: " + err.Error())
-		}
 		return err
 	}
 
