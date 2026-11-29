@@ -31,7 +31,7 @@ ingested source's original are in `V/.trash/`. Nothing is deleted; `.trash/` kee
 
 A wrong route cannot be undone by re-running: a committed raw file is immutable and the same text is refused as a
 duplicate. A raw source that only landed in the wrong folder (a chat export in `raw/notes/`) is moved, with its
-citations, by `LW raw mv raw/notes/<x>.md raw/articles/<name>.md --vault V` (lw v2.67.0+), then `LW commit`; never
+citations, by `LW raw mv raw/notes/<x>.md raw/articles/<name>.md --vault V` (only an lw that has it: `LW raw --help` must print the `lw raw mv` usage; v2.67.0 and older do not, so tell the user to upgrade), then `LW commit`; never
 move a raw file by hand. So decide first, show the plan, and only then follow the chosen guides. Write nothing except what
 those guides' own procedures write.
 

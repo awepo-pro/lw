@@ -31,9 +31,9 @@ for c in "$(command -v lw)" "$HOME/go/bin/lw" "$HOME/.local/bin/lw" /usr/local/b
   [ -x "$c" ] && echo "$(readlink -f "$c"): $("$c" version)"; done; true
 ```
 
-Use the newest one that prints `lw v2.45.0` or later, and from now on write its **absolute path** in every command
+Use the newest one that prints `lw v2.61.0` or later (the router and the notes guide need it too), and from now on write its **absolute path** in every command
 (shell variables may not survive between your tool calls). Below, `LW` stands for that absolute path. If none is
-v2.45.0+, stop and tell the user `lw ingest --prepare` needs v2.45.0.
+v2.61.0+, stop and tell the user this skill needs lw v2.61.0.
 
 ## Step 1 — prepare
 

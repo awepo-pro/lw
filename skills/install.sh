@@ -20,6 +20,16 @@ run() { if [ "$dry" = 1 ]; then echo "would: $*"; else "$@"; fi; }
 for agent_dir in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.gemini/config/skills"; do
   [ -d "$(dirname "$agent_dir")" ] || continue          # that agent is not installed here
   run mkdir -p "$agent_dir"
+  # Drop our own links whose skill is gone from this checkout (renamed or merged away): they would be dead skills.
+  # Only links into this repo's skills/ folder are touched; anything else in the agent's folder is left alone.
+  for link in "$agent_dir"/*; do
+    [ -L "$link" ] || continue
+    target=$(readlink "$link")
+    case "$target" in "$src_root"/*) ;; *) continue ;; esac
+    [ -f "$target/SKILL.md" ] && continue
+    run rm "$link"
+    echo "removed $link (no skill at $target)"
+  done
   for skill in "$src_root"/*/; do
     [ -f "$skill/SKILL.md" ] || continue
     name=$(basename "$skill")
