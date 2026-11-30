@@ -24,7 +24,16 @@ What makes a note "waiting":
 - **Only an image**: `![[receipt-store.jpg]]` (`waiting 2026-11-05.md: only a receipt image`)
 - **Date mismatch**: `2026-11-09` inside `2026-11-08.md` (`waiting 2026-11-08.md: line 1: date 2026-11-09 is not this note's date`)
 - **Unbalanced parentheses**: `44 (lunch` (`waiting 2026-11-08.md: line 1: unbalanced parentheses`)
-- **Archive collision**: destination file already exists with different contents (`waiting 2026-11-08.md: the archive already holds a different 2026-11-08.md`)
+- **Archive collision**: destination file already exists with different contents and cannot be amended automatically (e.g. the line in `bookkeeping.md` was edited by hand). Otherwise, editing an archived day note amends the existing day line in place.
+
+### Foreign currency
+
+Write the currency code in uppercase right after the amount: `373.15 USD (security+ voucher) #course`. In a note-first item, the code follows the amount token: `voucher 373.15 USD`.
+
+- **Uppercase required**: write `10 USD`. Common currency codes in lowercase right after an amount (`10 usd`) are held as waiting with a reminder to capitalize them.
+- **Inside parentheses nothing changes**: words in parentheses like `10 (usd (hack the box))` remain ordinary note text and count in the file currency.
+- **Conversion rate**: resolved from a rate directive in `bookkeeping.md` (e.g. `USD = 8.05`), or specified per item with `@rate`: `373.15 USD @8.05 (security+ voucher)`.
+- **Collect pins the rate**: `lw ledger collect` records the resolved rate directly in `bookkeeping.md` (`373.15 USD @8.05`), so later changes to rate directives never alter past entries.
 
 A receipt photo with no typed amount needs a person or an agent to read it.
 
@@ -35,7 +44,7 @@ lw ledger collect --day 2026-11-05 --line "88 (supermarket) #groceries"
 
 ## The central file
 
-`bookkeeping.md` sits at the vault root. lw only ever appends to it; it never edits or rewrites existing entries.
+`bookkeeping.md` sits at the vault root. lw inserts new day lines in date order and updates amended lines in place; it never alters unrelated entries.
 
 Line shapes:
 - **Day line**: `YYYY-MM-DD, <items> [[YYYY-MM-DD]]`
@@ -52,9 +61,11 @@ Line shapes:
   A `-` indicates fixed expenses and `+` indicates recurring income. The year is explicit or inferred from nearby day lines.
 - **Directives**:
   ```
-  currency = HKD
+  currency = MOP
+  USD = 8.05
   budget = 5000
   ```
+  A rate directive `CODE = R` sets the conversion rate of one `CODE` in the file currency. If multiple directives exist for a code, the last directive in the file wins.
 - **Category rules**:
   ```
   #food = jollibee, kfc, lunch, dinner, coffee
@@ -80,9 +91,9 @@ would collect 2 day note(s), 0 waiting
 ```
 $ lw ledger collect
 collected 2026-11-08: 44 (jollibee) + 45 (kfc) + 12.50 (bus) + -500 (refund) -> ledger/2026/11/2026-11-08.md (1 receipt(s))
-collected 2026-11-09: 25 (lunch) + 30 (dinner) -> ledger/2026/11/2026-11-09.md
+amended 2026-11-09: 25 (lunch) + 30 (dinner) + 15 (drink) -> ledger/2026/11/2026-11-09.md
 skipped 2026-11-10.md: today (use --include-today)
-collected 2 day note(s), 0 waiting
+collected 2 day note(s) (1 amended), 0 waiting
 run lw ledger import to store the receipts so lw sync carries them
 ```
 
@@ -138,6 +149,11 @@ by category:
   food 164.00 (5)
   transit 12.50 (1)
 average per recorded day 58.83
+```
+
+When a month contains converted foreign currency items, an extra line appears immediately after `spent`:
+```
+  incl. USD 373.15 converted (1 item(s))
 ```
 
 ## The review page

@@ -7,3 +7,4 @@
 /.testlogs/
 /obsidian/node_modules/
 /obsidian/dist/
+__pycache__/

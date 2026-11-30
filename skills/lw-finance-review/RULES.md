@@ -1,7 +1,7 @@
 # Rules for writing expenses
 
 Follow these and the parser, the plan and the review page all stay correct.
-Every rule here was tested against lw v2.67.0.
+Every rule here was tested against lw v2.68.0.
 
 ## 1. Where things go
 
@@ -10,7 +10,7 @@ Every rule here was tested against lw v2.67.0.
 | Daily spending | A day note `YYYY-MM-DD.md` (vault root or `ledger/`) | One item per line, or several joined with `+` |
 | Family money, rent (fixed monthly costs) | Top of `bookkeeping.md` | `Nov - 家用 4000` |
 | Salary, bonus (income) | Top of `bookkeeping.md` | `Nov + salary 16000` |
-| Settings and keyword rules | Top of `bookkeeping.md` | `currency = MOP`, `#daily = *` |
+| Settings, rate directives, keyword rules | Top of `bookkeeping.md` | `currency = MOP`, `USD = 8.05`, `#daily = *` |
 | Budgets, buckets, the tag list | `ledger/plan.json` | Edit the numbers; the page follows |
 
 `lw ledger collect` moves day notes into `bookkeeping.md`. Do not type day lines into `bookkeeping.md` yourself, and
@@ -48,12 +48,14 @@ no spending are under "Not used"). To add a tag, add it to `plan.json` first, th
 138 (lunch with mom) #social
 3000 futu #stock
 3500 time deposit #saving
+373.15 USD (security+ voucher) #course -> foreign currency: converted deterministically
 -680 (keyboard refund) #gadget  -> a refund: lowers #gadget
 25 + 30 + 49.5 (7仔)            -> three items on one line
 ```
 
 - **One number per item.** Any other number goes inside brackets: `88 (movie 2 tickets) #fun`.
 - **One tag per item**, after the item, with a space before `#` and none after it.
+- **Foreign currency**: write the currency code in uppercase after the amount (`373.15 USD`). Never convert by hand.
 - **A tag covers only its own item.** In `45 (kfc) + 1500 (keyboard) #gadget`, only the keyboard is `#gadget`.
 - **Say what it was.** `25` alone is counted, but next month nobody knows what it was.
 
@@ -68,6 +70,8 @@ no spending are under "Not used"). To add a tag, add it to `plan.json` first, th
 | `lunch 23 45` | Two numbers in one item | `23 + 45`, or `23 (lunch 45)` |
 | `44 (lunch` | Bracket not closed | `44 (lunch)` |
 | `went to the market` | No amount | Add the amount |
+| `10 usd` | Lowercase currency code | `10 USD` |
+| `10 USD` (no rate in `bookkeeping.md`) | Missing conversion rate | Add `USD = <rate>` to `bookkeeping.md`, or write `10 USD @<rate>` |
 | `家用 4000` in `bookkeeping.md` | No month | `Nov - 家用 4000` |
 | `budget = ` in `bookkeeping.md` | Empty value | Delete the line (budgets live in `plan.json`) |
 
@@ -78,6 +82,7 @@ no spending are under "Not used"). To add a tag, add it to `plan.json` first, th
 | `salary 16000` in a day note | Counted as **16,000 spent** | `Nov + salary 16000` in `bookkeeping.md` |
 | `12 bus#transport` | Tag lost, counted as `#daily` | `12 bus #transport` |
 | `44 lunch # daily` | Tag lost | `44 lunch #daily` |
+| `10 (usd) #food` | Currency word inside note brackets: counted as home currency | `10 USD #food` |
 | `1500 keyboard #gadjet` | Unknown tag: the page shows an error and puts it in no bucket | Use a tag from the list |
 | `44 lunch #daily #social` | Only the first tag counts | One tag |
 | `1500 keyboard` (tag forgotten) | Counted as `#daily`, inside Needs | `1500 keyboard #gadget` |
