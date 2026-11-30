@@ -68,7 +68,8 @@ A negative amount on an entry is a refund and lowers that tag's and bucket's tot
       "note": "jollibee",                 // may be ""
       "kind": "day",                      // "day" | "fixed"
       "tag_source": "explicit",           // "explicit" (#tag typed) | "rule" (keyword rule) | "default" (no tag) | "fixed"
-      "line": 8                           // line in bookkeeping.md
+      "line": 8,                          // line in bookkeeping.md
+      "orig": "USD 373.15 @8.05"          // optional; original currency, amount and rate when converted
     }
   ],
 

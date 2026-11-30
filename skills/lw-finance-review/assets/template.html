@@ -992,7 +992,8 @@ function renderTop(P){
   P.entries.forEach(function(e){
     if(!isSpend(e.bucket))return;
     var k=nkey(e),o=g[k];
-    if(!o){o=g[k]={key:k,label:e.note||'',c:0,n:0,by:{},tags:{}};list.push(o);}
+    if(!o){o=g[k]={key:k,label:e.note||'',c:0,n:0,by:{},tags:{},orig:e.orig||''};list.push(o);}
+    else if(e.orig&&!o.orig){o.orig=e.orig;}
     o.c+=c(e.amount);o.n++;o.by[e.bucket]=(o.by[e.bucket]||0)+c(e.amount);o.tags[e.tag]=1;
     tot+=c(e.amount);
   });
@@ -1004,9 +1005,9 @@ function renderTop(P){
     var name=o.key?o.label:'No note written';
     var on=S.sel&&S.sel.kind==='note'&&S.sel.value===o.key;
     var row=h('button',{class:'toprow'+(on?' on':''),type:'button',onclick:function(){setSel({kind:'note',value:o.key,label:name});}},
-      h('div',{class:'l1'},h('span',{class:'nm'+(o.key?'':' mut')},name,o.n>1?h('small',null,'×'+o.n):null),h('span',{class:'vl'},mny(o.c/100))),
+      h('div',{class:'l1'},h('span',{class:'nm'+(o.key?'':' mut')},name,o.orig?h('small',null,'('+o.orig+')'):null,o.n>1?h('small',null,'×'+o.n):null),h('span',{class:'vl'},mny(o.c/100))),
       meter(o.c/100,null,col,null,false,max/100));
-    bindTip(row,tipOf(name,[{value:cmny(o.c/100),label:pct(o.c,tot)+' of spending',color:col},{value:String(o.n),label:o.n===1?'item':'items'}],
+    bindTip(row,tipOf(name+(o.orig?' ('+o.orig+')':''),[{value:cmny(o.c/100),label:pct(o.c,tot)+' of spending',color:col},{value:String(o.n),label:o.n===1?'item':'items'}],
       Object.keys(o.tags).map(function(t){return '#'+t;}).join(' ')+' · '+bk(bid).name));
     box.appendChild(row);
   });
@@ -1029,7 +1030,7 @@ var CMP={
 function renderTx(P){
   var t=$('tx'),q=S.q.trim().toLowerCase();
   t.textContent='';
-  var rows=P.entries.filter(matchSel).filter(function(e){return !q||nkey(e).indexOf(q)>=0||('#'+e.tag).indexOf(q)>=0||bk(e.bucket).name.toLowerCase().indexOf(q)>=0;});
+  var rows=P.entries.filter(matchSel).filter(function(e){return !q||nkey(e).indexOf(q)>=0||('#'+e.tag).indexOf(q)>=0||bk(e.bucket).name.toLowerCase().indexOf(q)>=0||(e.orig&&e.orig.toLowerCase().indexOf(q)>=0);});
   rows.sort(function(a,b){return S.sort.d*CMP[S.sort.k](a,b);});
   var tot=0;
   rows.forEach(function(e){tot+=c(e.amount);});
@@ -1047,7 +1048,7 @@ function renderTx(P){
     var b=bk(e.bucket),d=e.date?parseD(e.date):null;
     tb.appendChild(h('tr',null,
       h('td',{class:'d num'},d?[d.getUTCDate()+' '+MS[d.getUTCMonth()]+' ',h('span',{class:'mut'},wday(d))]:h('span',{class:'mut'},'Monthly')),
-      h('td',null,e.note||h('span',{class:'mut'},'(no note)')),
+      h('td',null,e.note||h('span',{class:'mut'},'(no note)'),e.orig?h('span',{class:'mut'},' ('+e.orig+')'):null),
       h('td',null,e.bucket==='unknown'?h('span',{class:'st'},ico('crit'),h('code',null,'#'+e.tag)):h('code',null,'#'+e.tag),
         e.tag_source==='default'?h('span',{class:'mut',title:'No tag was typed, so the default tag was used.'},' auto'):e.tag_source==='rule'?h('span',{class:'mut',title:'Tagged by a keyword rule in bookkeeping.md.'},' rule'):null),
       h('td',{class:'hide-s'},h('span',{class:'bkt'},h('i',{class:'sw',style:{background:b.color}}),b.name)),

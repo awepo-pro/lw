@@ -15,6 +15,8 @@ Standard library only. All money is handled as integer cents.
 import argparse
 import calendar
 import datetime as dt
+import decimal
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import re
 import subprocess
@@ -37,10 +39,18 @@ ITEM_RE = re.compile(r"^(-)?\$?(\d{1,12}(?:\.\d{1,2})?)(.*)$", re.S)
 AMOUNT_RE = re.compile(r"^\$?(\d{1,12}(?:\.\d{1,2})?)$")
 SOURCE_RE = re.compile(r"\s+\[\[([^\[\]]+)\]\]$")
 TAG_RE = re.compile(r"^#[\w-]+$", re.U)
+CURRENCY_RE = re.compile(r"^[ \t]+([A-Z]{3})(?=$|[ \t(])(?:[ \t]+@([0-9]{1,6}(?:\.[0-9]{1,6})?|[^\s()]+))?(.*)$", re.S)
 
 
 class BuildError(Exception):
     pass
+
+
+def fmt_rate(r_dec):
+    s = f"{r_dec:f}"
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    return s
 
 
 def cents(s):
@@ -137,6 +147,7 @@ def parse_book(text):
     """
     lines = text.split("\n")
     rules, currency = [], ""
+    rates = {}
     days, months = [], []
     in_fence, in_front = False, False
     for i, raw in enumerate(lines, 1):
@@ -162,12 +173,21 @@ def parse_book(text):
         content = content.rstrip()
         eq = content.find("=")
         if eq != -1 and not content.startswith("#"):
-            key = content[:eq].strip().lower()
-            if key == "currency":
-                currency = content[eq + 1:].strip().upper()
+            key = content[:eq].strip()
+            val = content[eq + 1:].strip()
+            key_low = key.lower()
+            if key_low == "currency":
+                currency = val.upper()
                 continue
-            if key == "budget":
+            if key_low == "budget":
                 continue
+            if re.fullmatch(r"[A-Za-z]{3}", key):
+                code = key.upper()
+                rm = re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6})?", val)
+                if rm and Decimal(val) > 0:
+                    rates[code] = Decimal(val)
+                    continue
+                raise BuildError(f"Line {i}: bad rate {val!r}")
         if content.startswith("#") and eq != -1:
             name = content[1:eq].strip()
             if re.fullmatch(r"[\w-]+", name, re.U):
@@ -191,8 +211,25 @@ def parse_book(text):
                     items = []
                     break
                 c = cents(im.group(2))
-                tag, note = parse_tail(im.group(3))
-                items.append({"cents": -c if im.group(1) else c, "tag": tag, "note": note})
+                cm = CURRENCY_RE.match(im.group(3))
+                if cm:
+                    code = cm.group(1)
+                    item_rate_str = cm.group(2)
+                    tail = cm.group(3)
+                else:
+                    code = None
+                    item_rate_str = None
+                    tail = im.group(3)
+                tag, note = parse_tail(tail)
+                items.append({
+                    "raw_cents": c,
+                    "amt_str": im.group(2),
+                    "neg": bool(im.group(1)),
+                    "code": code,
+                    "item_rate_str": item_rate_str,
+                    "tag": tag,
+                    "note": note,
+                })
             if items:
                 days.append({"line": i, "date": date, "items": items})
             continue
@@ -217,13 +254,46 @@ def parse_book(text):
     entries = []
     for d in days:
         for it in d["items"]:
+            code = it["code"]
+            orig_str = None
+            if code:
+                if code == currency:
+                    c_val = it["raw_cents"]
+                else:
+                    if not currency:
+                        raise BuildError(f'Line {d["line"]}: a currency code needs "currency = XXX" at the top of bookkeeping.md')
+                    if it["item_rate_str"] is not None:
+                        r_str = it["item_rate_str"]
+                        if not re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6})?", r_str) or Decimal(r_str) <= 0:
+                            raise BuildError(f"Line {d['line']}: bad rate {r_str!r}")
+                        rate = Decimal(r_str)
+                    elif code in rates:
+                        rate = rates[code]
+                    else:
+                        raise BuildError(f"Line {d['line']}: no rate for {code}")
+                    product = Decimal(it["raw_cents"]) * rate
+                    c_val = int(product.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                    orig_str = f"{code} {it['amt_str']} @{fmt_rate(rate)}"
+            else:
+                c_val = it["raw_cents"]
+            c_signed = -c_val if it["neg"] else c_val
             if it["tag"]:
                 cat, src = it["tag"], "explicit"
             else:
                 cat, src = rule_cat(it["note"], True)
-            entries.append({"date": d["date"], "month": d["date"][:7], "cents": it["cents"],
-                            "cat": cat or "uncategorized", "note": it["note"], "kind": "day",
-                            "line": d["line"], "tag_source": src})
+            entry_data = {
+                "date": d["date"],
+                "month": d["date"][:7],
+                "cents": c_signed,
+                "cat": cat or "uncategorized",
+                "note": it["note"],
+                "kind": "day",
+                "line": d["line"],
+                "tag_source": src,
+            }
+            if orig_str:
+                entry_data["orig"] = orig_str
+            entries.append(entry_data)
     for ml in months:
         year = ml["year"]
         if not year:
@@ -327,9 +397,12 @@ def build_data(vault, lw, focus_type, focus_value, today):
         if bucket == "unknown":
             issues.append({"level": "error", "code": "unknown-tag", "line": e["line"],
                            "msg": f"Line {e['line']}: #{tag} is not a tag in the plan ({fmt(e['cents'])}, {e['note'] or 'no note'})."})
-        out_entries.append({"id": n, "date": e["date"] or None, "month": e["month"], "amount": money(e["cents"]),
-                            "tag": tag, "bucket": bucket, "note": e["note"], "kind": e["kind"],
-                            "tag_source": e["tag_source"], "line": e["line"]})
+        ent = {"id": n, "date": e["date"] or None, "month": e["month"], "amount": money(e["cents"]),
+               "tag": tag, "bucket": bucket, "note": e["note"], "kind": e["kind"],
+               "tag_source": e["tag_source"], "line": e["line"]}
+        if "orig" in e:
+            ent["orig"] = e["orig"]
+        out_entries.append(ent)
 
     month_keys = sorted({e["month"] for e in out_entries} | {i["month"] for i in income})
     if focus_type == "month" and focus_value not in month_keys:
