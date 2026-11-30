@@ -226,15 +226,28 @@ func ParseDayNote(path, date string, data []byte) DayNote {
 					if issue != nil {
 						issues = append(issues, *issue)
 					} else {
+						origCents := item.Cents
+						origCur := item.CurrencyCode
+						rateMicros := item.RateMicros
+						cur := ""
+						var savedOrigCents int64
+						if origCur != "" {
+							cur = origCur
+							savedOrigCents = origCents
+						}
 						entries = append(entries, Entry{
-							Date:     date,
-							Month:    month,
-							Cents:    item.Cents,
-							Category: item.Tag,
-							Note:     item.Note,
-							Kind:     KindDay,
-							Path:     path,
-							Line:     lineNum,
+							Date:         date,
+							Month:        month,
+							Cents:        origCents,
+							Currency:     cur,
+							Category:     item.Tag,
+							Note:         item.Note,
+							Kind:         KindDay,
+							Path:         path,
+							Line:         lineNum,
+							OrigCents:    savedOrigCents,
+							OrigCurrency: origCur,
+							RateMicros:   rateMicros,
 						})
 					}
 				}
@@ -261,15 +274,28 @@ func ParseDayNote(path, date string, data []byte) DayNote {
 				if issue != nil {
 					issues = append(issues, *issue)
 				} else {
+					origCents := item.Cents
+					origCur := item.CurrencyCode
+					rateMicros := item.RateMicros
+					cur := ""
+					var savedOrigCents int64
+					if origCur != "" {
+						cur = origCur
+						savedOrigCents = origCents
+					}
 					entries = append(entries, Entry{
-						Date:     date,
-						Month:    month,
-						Cents:    item.Cents,
-						Category: item.Tag,
-						Note:     item.Note,
-						Kind:     KindDay,
-						Path:     path,
-						Line:     lineNum,
+						Date:         date,
+						Month:        month,
+						Cents:        origCents,
+						Currency:     cur,
+						Category:     item.Tag,
+						Note:         item.Note,
+						Kind:         KindDay,
+						Path:         path,
+						Line:         lineNum,
+						OrigCents:    savedOrigCents,
+						OrigCurrency: origCur,
+						RateMicros:   rateMicros,
 					})
 				}
 			}
@@ -324,12 +350,13 @@ func parseDayNotePiece(p string, lineNum int, path string) (intermediateDayItem,
 	if m != nil {
 		tail := m[3]
 		if tail == "" || strings.HasPrefix(tail, " ") || strings.HasPrefix(tail, "\t") || strings.HasPrefix(tail, "(") || strings.Trim(tail, ",;:. \t") == "" {
-			trimmedTail := strings.TrimLeft(tail, ",;: \t")
-			tag, note, _ := parseItemTailWithParens(trimmedTail)
-			note = strings.TrimRight(note, ",;:\t ")
-			if strings.HasPrefix(note, "(") && strings.HasSuffix(note, ")") {
-				note = strings.TrimSpace(note[1 : len(note)-1])
-				note = strings.TrimRight(note, ",;:\t ")
+			curCode, rateMicros, tag, note, issueMsg := parseItemCurrencyAndTail(m[1]+m[2], tail)
+			if issueMsg != "" {
+				return intermediateDayItem{}, &Issue{
+					Path: path,
+					Line: lineNum,
+					Msg:  issueMsg,
+				}
 			}
 
 			centsVal, err := parseLooseAmount(m[2])
@@ -349,9 +376,11 @@ func parseDayNotePiece(p string, lineNum int, path string) (intermediateDayItem,
 			}
 
 			return intermediateDayItem{
-				Cents: centsVal,
-				Tag:   tag,
-				Note:  note,
+				Cents:        centsVal,
+				Tag:          tag,
+				Note:         note,
+				CurrencyCode: curCode,
+				RateMicros:   rateMicros,
 			}, nil
 		}
 	}
@@ -406,9 +435,32 @@ func parseDayNotePiece(p string, lineNum int, path string) (intermediateDayItem,
 		centsVal = -centsVal
 	}
 
+	rawAmt := tokM[1] + tokM[2]
+	var curCode string
+	curTokIdx := -1
+	if amtIdx+1 < len(nonTags) {
+		nextTok := nonTags[amtIdx+1]
+		cleanNext := strings.Trim(nextTok, ",;:. \t")
+		lowerNext := strings.ToLower(cleanNext)
+		if guardedCurrencies[lowerNext] {
+			if !isAllUpperAlpha3(cleanNext) {
+				return intermediateDayItem{}, &Issue{
+					Path: path,
+					Line: lineNum,
+					Msg:  fmt.Sprintf("write the currency in capitals: \"%s %s\" (or put the word in parentheses)", rawAmt, strings.ToUpper(cleanNext)),
+				}
+			}
+			curCode = cleanNext
+			curTokIdx = amtIdx + 1
+		} else if isAllUpperAlpha3(cleanNext) {
+			curCode = cleanNext
+			curTokIdx = amtIdx + 1
+		}
+	}
+
 	var noteWords []string
 	for i, tok := range nonTags {
-		if i != amtIdx {
+		if i != amtIdx && i != curTokIdx {
 			noteWords = append(noteWords, tok)
 		}
 	}
@@ -421,9 +473,11 @@ func parseDayNotePiece(p string, lineNum int, path string) (intermediateDayItem,
 	}
 
 	return intermediateDayItem{
-		Cents: centsVal,
-		Tag:   firstTag,
-		Note:  note,
+		Cents:        centsVal,
+		Tag:          firstTag,
+		Note:         note,
+		CurrencyCode: curCode,
+		RateMicros:   0,
 	}, nil
 }
 
@@ -437,6 +491,9 @@ func CentralLine(date string, entries []Entry) string {
 	for _, e := range entries {
 		var s strings.Builder
 		cents := e.Cents
+		if e.OrigCurrency != "" {
+			cents = e.OrigCents
+		}
 		if cents > 0 {
 			s.WriteString("-")
 		} else {
@@ -445,6 +502,15 @@ func CentralLine(date string, entries []Entry) string {
 		formatted := FormatCents(cents)
 		formatted = strings.TrimSuffix(formatted, ".00")
 		s.WriteString(formatted)
+
+		if e.OrigCurrency != "" {
+			s.WriteString(" ")
+			s.WriteString(e.OrigCurrency)
+			if e.RateMicros > 0 {
+				s.WriteString(" @")
+				s.WriteString(FormatRateMicros(e.RateMicros))
+			}
+		}
 
 		if e.Note != "" {
 			s.WriteString(" (")

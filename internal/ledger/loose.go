@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,14 +34,26 @@ type Entry struct {
 	Path     string // vault-relative, slash-separated
 	Line     int    // 1-based
 	Source   string // text inside [[...]] source link at end of day line, "" when absent
+
+	OrigCents    int64  // signed like Cents, original currency
+	OrigCurrency string // original currency code, "" when none
+	RateMicros   int64  // rate in millionths, 0 when none
 }
 
 type Book struct {
-	Entries     []Entry // v1 entries (path, line order), then loose entries (line order, items left to right)
-	Issues      []Issue // v1 issues, then loose issues (line order); Warn marks a warning
-	Files       int     // v1 files read, +1 when bookkeeping.md exists
-	BudgetCents int64   // the loose budget directive, 0 when none
-	Currency    string  // the loose currency directive, "" when none
+	Entries     []Entry          // v1 entries (path, line order), then loose entries (line order, items left to right)
+	Issues      []Issue          // v1 issues, then loose issues (line order); Warn marks a warning
+	Files       int              // v1 files read, +1 when bookkeeping.md exists
+	BudgetCents int64            // the loose budget directive, 0 when none
+	Currency    string           // the loose currency directive, "" when none
+	Rates       map[string]int64 // CODE -> rate in millionths
+}
+
+// Directives holds directives parsed from bookkeeping.md.
+type Directives struct {
+	Currency    string
+	BudgetCents int64
+	Rates       map[string]int64
 }
 
 type categoryRule struct {
@@ -382,6 +395,173 @@ func parseItemTail(tail string) (firstTag string, note string) {
 	return tag, note
 }
 
+var guardedCurrencies = map[string]bool{
+	"usd": true, "hkd": true, "cny": true, "rmb": true,
+	"eur": true, "jpy": true, "gbp": true, "twd": true,
+	"sgd": true, "krw": true, "thb": true, "aud": true,
+	"cad": true, "mop": true,
+}
+
+func isAllUpperAlpha3(s string) bool {
+	if len(s) != 3 {
+		return false
+	}
+	return s[0] >= 'A' && s[0] <= 'Z' && s[1] >= 'A' && s[1] <= 'Z' && s[2] >= 'A' && s[2] <= 'Z'
+}
+
+func isAllAlpha3(s string) bool {
+	if len(s) != 3 {
+		return false
+	}
+	return (s[0] >= 'A' && s[0] <= 'Z' || s[0] >= 'a' && s[0] <= 'z') &&
+		(s[1] >= 'A' && s[1] <= 'Z' || s[1] >= 'a' && s[1] <= 'z') &&
+		(s[2] >= 'A' && s[2] <= 'Z' || s[2] >= 'a' && s[2] <= 'z')
+}
+
+func parseRateMicros(r string) (int64, error) {
+	if r == "" {
+		return 0, fmt.Errorf("empty rate")
+	}
+	parts := strings.Split(r, ".")
+	if len(parts) > 2 {
+		return 0, fmt.Errorf("invalid rate format %q", r)
+	}
+	intStr := parts[0]
+	if len(intStr) == 0 || len(intStr) > 6 {
+		return 0, fmt.Errorf("invalid integer part in rate %q", r)
+	}
+	for i := 0; i < len(intStr); i++ {
+		if intStr[i] < '0' || intStr[i] > '9' {
+			return 0, fmt.Errorf("non-digit in rate %q", r)
+		}
+	}
+	intPart, err := strconv.ParseInt(intStr, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+
+	var fracMicros int64
+	if len(parts) == 2 {
+		fracStr := parts[1]
+		if len(fracStr) == 0 || len(fracStr) > 6 {
+			return 0, fmt.Errorf("invalid fraction part in rate %q", r)
+		}
+		for i := 0; i < len(fracStr); i++ {
+			if fracStr[i] < '0' || fracStr[i] > '9' {
+				return 0, fmt.Errorf("non-digit in fraction in rate %q", r)
+			}
+		}
+		padded := fracStr + strings.Repeat("0", 6-len(fracStr))
+		fracVal, err := strconv.ParseInt(padded, 10, 64)
+		if err != nil {
+			return 0, err
+		}
+		fracMicros = fracVal
+	}
+
+	total := intPart*1000000 + fracMicros
+	if total <= 0 {
+		return 0, fmt.Errorf("rate must be > 0: %q", r)
+	}
+	return total, nil
+}
+
+func FormatRateMicros(micros int64) string {
+	intPart := micros / 1000000
+	fracPart := micros % 1000000
+	if fracPart == 0 {
+		return strconv.FormatInt(intPart, 10)
+	}
+	fracStr := fmt.Sprintf("%06d", fracPart)
+	fracStr = strings.TrimRight(fracStr, "0")
+	return fmt.Sprintf("%d.%s", intPart, fracStr)
+}
+
+func convertCents(origCents int64, rateMicros int64) int64 {
+	absCents := origCents
+	if absCents < 0 {
+		absCents = -absCents
+	}
+	c := big.NewInt(absCents)
+	r := big.NewInt(rateMicros)
+	half := big.NewInt(500000)
+	million := big.NewInt(1000000)
+
+	prod := new(big.Int).Mul(c, r)
+	prod.Add(prod, half)
+	div := new(big.Int).Div(prod, million)
+	convertedAbs := div.Int64()
+	if origCents < 0 {
+		return -convertedAbs
+	}
+	return convertedAbs
+}
+
+func parseItemCurrencyAndTail(rawAmt string, tail string) (curCode string, rateMicros int64, tag string, note string, issueMsg string) {
+	if tail == "" {
+		return "", 0, "", "", ""
+	}
+	afterWS := strings.TrimLeft(tail, " \t")
+	if afterWS == "" {
+		return "", 0, "", "", ""
+	}
+	if strings.HasPrefix(afterWS, "(") {
+		t, n, _ := parseItemTailWithParens(tail)
+		return "", 0, t, n, ""
+	}
+
+	tokEnd := 0
+	for tokEnd < len(afterWS) {
+		ch := afterWS[tokEnd]
+		if ch == ' ' || ch == '\t' || ch == '(' || ch == '#' {
+			break
+		}
+		tokEnd++
+	}
+	tok := afterWS[:tokEnd]
+	cleanTok := strings.Trim(tok, ",;:. \t")
+	lowerTok := strings.ToLower(cleanTok)
+
+	if guardedCurrencies[lowerTok] {
+		if !isAllUpperAlpha3(cleanTok) {
+			return "", 0, "", "", fmt.Sprintf("write the currency in capitals: \"%s %s\" (or put the word in parentheses)", rawAmt, strings.ToUpper(cleanTok))
+		}
+		curCode = cleanTok
+	} else if isAllUpperAlpha3(cleanTok) {
+		curCode = cleanTok
+	} else {
+		t, n, _ := parseItemTailWithParens(tail)
+		return "", 0, t, n, ""
+	}
+
+	afterTok := afterWS[tokEnd:]
+	afterTokTrim := strings.TrimLeft(afterTok, " \t")
+	if strings.HasPrefix(afterTokTrim, "@") {
+		rStart := 1
+		rEnd := rStart
+		for rEnd < len(afterTokTrim) {
+			ch := afterTokTrim[rEnd]
+			if ch == ' ' || ch == '\t' || ch == '(' || ch == '#' {
+				break
+			}
+			rEnd++
+		}
+		rateStr := afterTokTrim[rStart:rEnd]
+		rMicros, err := parseRateMicros(rateStr)
+		if err != nil {
+			return "", 0, "", "", fmt.Sprintf("bad rate %q", rateStr)
+		}
+		rateMicros = rMicros
+		remTail := afterTokTrim[rEnd:]
+		t, n, _ := parseItemTailWithParens(remTail)
+		return curCode, rateMicros, t, n, ""
+	}
+
+	remTail := afterTok
+	t, n, _ := parseItemTailWithParens(remTail)
+	return curCode, 0, t, n, ""
+}
+
 type intermediateDayLine struct {
 	LineNum  int
 	Date     string
@@ -393,9 +573,11 @@ type intermediateDayLine struct {
 }
 
 type intermediateDayItem struct {
-	Cents int64
-	Tag   string
-	Note  string
+	Cents        int64
+	Tag          string
+	Note         string
+	CurrencyCode string
+	RateMicros   int64
 }
 
 type intermediateMonthLine struct {
@@ -465,6 +647,7 @@ func ParseLoose(path string, data []byte) (entries []Entry, issues []Issue, budg
 	var rules []categoryRule
 	var dayLines []intermediateDayLine
 	var monthLines []intermediateMonthLine
+	fileRates := make(map[string]int64)
 	type dateOccurrence struct {
 		lineNum   int
 		hasSource bool
@@ -519,7 +702,7 @@ func ParseLoose(path string, data []byte) (entries []Entry, issues []Issue, budg
 			content = strings.TrimLeft(content[2:], " \t")
 		}
 
-		// G5 directive: currency = XXX or budget = N
+		// G5 directive: currency = XXX or budget = N or CODE = R
 		eqIdx := strings.Index(content, "=")
 		if eqIdx != -1 && !strings.HasPrefix(content, "#") {
 			key := strings.ToLower(strings.TrimSpace(content[:eqIdx]))
@@ -556,6 +739,20 @@ func ParseLoose(path string, data []byte) (entries []Entry, issues []Issue, budg
 						Line: lineNum,
 						Msg:  fmt.Sprintf("bad budget %q", val),
 					})
+				}
+				continue
+			}
+			if len(key) == 3 && isAllAlpha3(key) {
+				code := strings.ToUpper(key)
+				rMicros, err := parseRateMicros(val)
+				if err != nil {
+					issues = append(issues, Issue{
+						Path: path,
+						Line: lineNum,
+						Msg:  fmt.Sprintf("bad rate %q", val),
+					})
+				} else {
+					fileRates[code] = rMicros
 				}
 				continue
 			}
@@ -695,12 +892,23 @@ func ParseLoose(path string, data []byte) (entries []Entry, issues []Issue, budg
 					centsVal = -centsVal
 				}
 
-				tag, note, _ := parseItemTailWithParens(tail)
+				curCode, rateMicros, tag, note, issueMsg := parseItemCurrencyAndTail(m[1]+m[2], tail)
+				if issueMsg != "" {
+					allValid = false
+					issues = append(issues, Issue{
+						Path: path,
+						Line: lineNum,
+						Msg:  issueMsg,
+					})
+					break
+				}
 
 				lineItems = append(lineItems, intermediateDayItem{
-					Cents: centsVal,
-					Tag:   tag,
-					Note:  note,
+					Cents:        centsVal,
+					Tag:          tag,
+					Note:         note,
+					CurrencyCode: curCode,
+					RateMicros:   rateMicros,
 				})
 			}
 
@@ -805,22 +1013,70 @@ func ParseLoose(path string, data []byte) (entries []Entry, issues []Issue, budg
 			lineIssuesMap[dl.LineNum] = append(lineIssuesMap[dl.LineNum], *dl.DateWarn)
 		}
 		var itemEntries []Entry
+		lineValid := true
 		for _, item := range dl.Items {
+			origCents := item.Cents
+			finalCents := origCents
+			finalCurrency := currency
+			var origCur string
+			var rateMicros int64
+			var savedOrigCents int64
+
+			if item.CurrencyCode != "" {
+				if item.CurrencyCode == currency {
+					// C == file currency -> no conversion (the code is accepted and dropped from the amount).
+					// Orig fields zero.
+				} else {
+					if currency == "" {
+						lineIssuesMap[dl.LineNum] = append(lineIssuesMap[dl.LineNum], Issue{
+							Path: path,
+							Line: dl.LineNum,
+							Msg:  "a currency code needs \"currency = XXX\" at the top of bookkeeping.md",
+						})
+						lineValid = false
+						break
+					}
+					rate := item.RateMicros
+					if rate == 0 {
+						if r, ok := fileRates[item.CurrencyCode]; ok {
+							rate = r
+						} else {
+							lineIssuesMap[dl.LineNum] = append(lineIssuesMap[dl.LineNum], Issue{
+								Path: path,
+								Line: dl.LineNum,
+								Msg:  fmt.Sprintf("no rate for %s (add \"%s = <rate>\" to bookkeeping.md, or write <amount> %s @<rate>)", item.CurrencyCode, item.CurrencyCode, item.CurrencyCode),
+							})
+							lineValid = false
+							break
+						}
+					}
+					finalCents = convertCents(origCents, rate)
+					origCur = item.CurrencyCode
+					rateMicros = rate
+					savedOrigCents = origCents
+				}
+			}
+
 			cat := resolveDayCategory(item.Tag, item.Note)
 			itemEntries = append(itemEntries, Entry{
-				Date:     dl.Date,
-				Month:    dl.Month,
-				Cents:    item.Cents,
-				Currency: currency,
-				Category: cat,
-				Note:     item.Note,
-				Kind:     KindDay,
-				Path:     path,
-				Line:     dl.LineNum,
-				Source:   dl.Source,
+				Date:         dl.Date,
+				Month:        dl.Month,
+				Cents:        finalCents,
+				Currency:     finalCurrency,
+				Category:     cat,
+				Note:         item.Note,
+				Kind:         KindDay,
+				Path:         path,
+				Line:         dl.LineNum,
+				Source:       dl.Source,
+				OrigCents:    savedOrigCents,
+				OrigCurrency: origCur,
+				RateMicros:   rateMicros,
 			})
 		}
-		lineEntriesMap[dl.LineNum] = itemEntries
+		if lineValid {
+			lineEntriesMap[dl.LineNum] = itemEntries
+		}
 	}
 
 	for _, ml := range monthLines {
@@ -1076,6 +1332,7 @@ func LoadBook(root string) (Book, error) {
 		if readErr != nil {
 			return Book{}, readErr
 		}
+		dirs := ParseDirectives(data)
 		looseEntries, looseIssues, budgetCents, currency := ParseLoose(LooseFile, data)
 		entries = append(entries, looseEntries...)
 		v1Issues = append(v1Issues, looseIssues...)
@@ -1085,6 +1342,7 @@ func LoadBook(root string) (Book, error) {
 			Files:       files,
 			BudgetCents: budgetCents,
 			Currency:    currency,
+			Rates:       dirs.Rates,
 		}, nil
 	}
 
@@ -1093,4 +1351,131 @@ func LoadBook(root string) (Book, error) {
 		Issues:  v1Issues,
 		Files:   files,
 	}, nil
+}
+
+// ParseDirectives extracts directives (currency, budget, CODE = R) from a loose ledger file.
+func ParseDirectives(data []byte) Directives {
+	raw := string(data)
+	raw = strings.TrimPrefix(raw, "\ufeff")
+	splitLines := strings.Split(raw, "\n")
+
+	lines := make([]string, len(splitLines))
+	for i, l := range splitLines {
+		lines[i] = normalizeFullWidth(strings.TrimRight(l, " \t\r"))
+	}
+
+	skipFrontmatterUntil := -1
+	if len(lines) > 0 && lines[0] == "---" {
+		for k := 1; k < len(lines); k++ {
+			if lines[k] == "---" {
+				skipFrontmatterUntil = k
+				break
+			}
+		}
+	}
+
+	var fenceLines []int
+	for idx, l := range lines {
+		lineNum := idx + 1
+		if idx <= skipFrontmatterUntil {
+			continue
+		}
+		trimmed := strings.TrimLeft(l, " \t")
+		if strings.HasPrefix(trimmed, "```") {
+			fenceLines = append(fenceLines, lineNum)
+		}
+	}
+	closedFenceRanges := make(map[int]bool)
+	numFences := len(fenceLines)
+	if numFences%2 != 0 {
+		numFences--
+	}
+	for i := 0; i < numFences; i += 2 {
+		for ln := fenceLines[i]; ln <= fenceLines[i+1]; ln++ {
+			closedFenceRanges[ln] = true
+		}
+	}
+
+	res := Directives{
+		Rates: make(map[string]int64),
+	}
+
+	for idx, line := range lines {
+		lineNum := idx + 1
+		if idx <= skipFrontmatterUntil || closedFenceRanges[lineNum] {
+			continue
+		}
+		trimmed := strings.TrimLeft(line, " \t")
+		if trimmed == "" || strings.HasPrefix(trimmed, ">") || strings.HasPrefix(trimmed, "//") ||
+			strings.HasPrefix(trimmed, "<!--") || trimmed == "#" || strings.HasPrefix(trimmed, "# ") ||
+			isHRule(line) {
+			continue
+		}
+		content := trimmed
+		if strings.HasPrefix(content, "- ") || strings.HasPrefix(content, "* ") {
+			content = strings.TrimLeft(content[2:], " \t")
+		}
+
+		eqIdx := strings.Index(content, "=")
+		if eqIdx != -1 && !strings.HasPrefix(content, "#") {
+			key := strings.ToLower(strings.TrimSpace(content[:eqIdx]))
+			val := strings.TrimSpace(content[eqIdx+1:])
+			if key == "currency" {
+				upperVal := strings.ToUpper(val)
+				if currencyRegex.MatchString(upperVal) {
+					res.Currency = upperVal
+				}
+				continue
+			}
+			if key == "budget" {
+				m := budgetAmtRegex.FindStringSubmatch(val)
+				if m != nil {
+					amtCents, err := parseLooseAmount(m[1])
+					if err == nil && amtCents >= 0 {
+						res.BudgetCents = amtCents
+					}
+				}
+				continue
+			}
+			if len(key) == 3 && isAllAlpha3(key) {
+				code := strings.ToUpper(key)
+				rMicros, err := parseRateMicros(val)
+				if err == nil {
+					res.Rates[code] = rMicros
+				}
+				continue
+			}
+		}
+	}
+	return res
+}
+
+// ExtractLineRates parses a day line and returns the pinned rate (RateMicros)
+// for each foreign currency item in the line.
+func ExtractLineRates(line string, baseCurrency string) []int64 {
+	commaIdx := strings.Index(line, ",")
+	if commaIdx == -1 {
+		return nil
+	}
+	rest := line[commaIdx+1:]
+	rest = strings.TrimSpace(rest)
+	if m := sourceLinkRegex.FindStringSubmatchIndex(rest); m != nil {
+		rest = strings.TrimSpace(rest[:m[0]])
+	}
+	pieces := splitPlusOutsideParens(rest)
+	var rates []int64
+	for _, p := range pieces {
+		m := dayItemRegex.FindStringSubmatch(p)
+		if m == nil {
+			continue
+		}
+		curCode, rateMicros, _, _, _ := parseItemCurrencyAndTail(m[1]+m[2], m[3])
+		if curCode != "" {
+			if baseCurrency != "" && curCode == baseCurrency {
+				continue
+			}
+			rates = append(rates, rateMicros)
+		}
+	}
+	return rates
 }

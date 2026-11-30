@@ -361,7 +361,7 @@ func TestLedgerCollect_K6(t *testing.T) {
 	if code1 != 0 {
 		t.Fatalf("case A code = %d, stderr=%q", code1, stderr1)
 	}
-	if !strings.Contains(stdout1, "waiting 2026-11-10.md: the archive already holds a different 2026-11-10.md") {
+	if !strings.Contains(stdout1, "waiting 2026-11-10.md: bookkeeping.md has 0 lines for 2026-11-10; fix them by hand") {
 		t.Errorf("stdout1 missing archive conflict line:\n%s", stdout1)
 	}
 	if _, err := os.Stat(notePath); os.IsNotExist(err) {
