@@ -89,6 +89,39 @@ func Report(b Book, month string, today string) string {
 		daysCount := len(spentDates)
 		block.WriteString(fmt.Sprintf("spent %s (%d item(s) on %d day(s))\n", FormatCents(spentCents), spentItems, daysCount))
 
+		// Converted entries line: only when the month has converted entries
+		type origCurSummary struct {
+			cents int64
+			items int
+		}
+		origCurMap := make(map[string]*origCurSummary)
+		for _, e := range curEntries {
+			if (e.Kind == KindDay || e.Kind == KindV1) && e.Cents < 0 && e.OrigCurrency != "" {
+				s, ok := origCurMap[e.OrigCurrency]
+				if !ok {
+					s = &origCurSummary{}
+					origCurMap[e.OrigCurrency] = s
+				}
+				origAmt := e.OrigCents
+				if origAmt < 0 {
+					origAmt = -origAmt
+				}
+				s.cents += origAmt
+				s.items++
+			}
+		}
+		if len(origCurMap) > 0 {
+			var origCurCodes []string
+			for c := range origCurMap {
+				origCurCodes = append(origCurCodes, c)
+			}
+			sort.Strings(origCurCodes)
+			for _, c := range origCurCodes {
+				s := origCurMap[c]
+				block.WriteString(fmt.Sprintf("  incl. %s %s converted (%d item(s))\n", c, FormatCents(s.cents), s.items))
+			}
+		}
+
 		// Line 3: fixed
 		var fixedCents int64
 		var fixedParts []string
