@@ -1,5 +1,12 @@
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+from textwrap import dedent
 from build_review import BuildError, parse_book
+
+SCRIPT = Path(__file__).resolve().parent / "build_review.py"
 
 
 class TestBuildReviewCurrency(unittest.TestCase):
@@ -152,6 +159,111 @@ USD = 8.05
             self.assertEqual(ents[0]["amount"], 3003.86)
             self.assertNotIn("orig", ents[1])
             self.assertEqual(ents[1]["amount"], 44.0)
+
+
+class TestBuildReviewOutFlag(unittest.TestCase):
+    def test_out_writes_outside_vault_without_creating_reviews_dir(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            vault = tmp / "vault"
+            vault.mkdir()
+            (vault / "bookkeeping.md").write_text(
+                dedent("""\
+                    currency = MOP
+                    #daily = *
+
+                    Dec + salary 1000
+                    2026-12-01, 45 (lunch) #daily
+                    2026-12-02, 30 (coffee) #daily
+                """),
+                encoding="utf-8",
+            )
+
+            init_res = subprocess.run(
+                [sys.executable, str(SCRIPT), "--vault", str(vault), "--init-plan"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(init_res.returncode, 0, init_res.stderr)
+            self.assertTrue((vault / "ledger" / "plan.json").exists())
+
+            out_file = tmp / "site" / "index.html"
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--vault",
+                    str(vault),
+                    "--no-verify",
+                    "--month",
+                    "2026-12",
+                    "--today",
+                    "2026-12-06",
+                    "--out",
+                    str(out_file),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(out_file.exists())
+            self.assertIn('id="review-data"', out_file.read_text(encoding="utf-8"))
+            self.assertFalse((vault / "ledger" / "reviews").exists())
+            expected_last = f"wrote {out_file.resolve()}"
+            self.assertEqual(res.stdout.strip().splitlines()[-1], expected_last)
+
+    def test_out_with_json_only_exits_nonzero(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            vault = tmp / "vault"
+            vault.mkdir()
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--vault",
+                    str(vault),
+                    "--no-verify",
+                    "--out",
+                    "x",
+                    "--json-only",
+                    "y",
+                ],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("--out", res.stderr)
+            self.assertIn("--json-only", res.stderr)
+
+    def test_out_with_init_plan_exits_nonzero(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            vault = tmp / "vault"
+            vault.mkdir()
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--vault",
+                    str(vault),
+                    "--out",
+                    "x",
+                    "--init-plan",
+                ],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("--out", res.stderr)
+            self.assertIn("--init-plan", res.stderr)
+            self.assertFalse((vault / "ledger" / "plan.json").exists())
 
 
 if __name__ == "__main__":

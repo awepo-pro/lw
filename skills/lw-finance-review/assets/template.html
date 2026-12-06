@@ -692,11 +692,20 @@ function fit(text,px,font){
   while(t.length>1&&tw(t+'…',font)>px)t=t.slice(0,-1);
   return t+'…';
 }
+function wrap2(text,px,font){
+  if(px<=8)return [''];
+  if(tw(text,font)<=px)return [text];
+  var w=text.split(/\s+/),a=w[0],i=1;
+  if(w.length===1)return [fit(text,px,font)];
+  if(tw(a,font)>px)return [fit(a,px,font),fit(w.slice(1).join(' '),px,font)];
+  while(i<w.length&&tw(a+' '+w[i],font)<=px){a+=' '+w[i];i++;}
+  return i<w.length?[a,fit(w.slice(i).join(' '),px,font)]:[a];
+}
 function ribbon(xa,a0,a1,xb,b0,b1){
   var xm=(xa+xb)/2;
   return 'M'+xa+','+a0+'C'+xm+','+a0+' '+xm+','+b0+' '+xb+','+b0+'L'+xb+','+b1+'C'+xm+','+b1+' '+xm+','+a1+' '+xa+','+a1+'Z';
 }
-function renderFlow(P,A){
+function renderFlow(P,A,retried){
   var box=$('flow');
   box.textContent='';
   var month=P.type==='month'&&A.income!=null,mids=[],leaves=[];
@@ -719,10 +728,10 @@ function renderFlow(P,A){
   $('flow-sub').textContent=(month?'From income, to the plan\'s buckets, to the tags inside them.':'From this week\'s total, to buckets, to tags.')+' Select a block to list its items.';
   if(total<=0.004){box.appendChild(h('p',{class:'empty'},'Nothing recorded in this period.'));return;}
 
-  var W=Math.max(300,box.clientWidth),narrow=W<620,nodeW=10;
-  var labelW=narrow?Math.min(150,W*0.44):260;
-  var x2=W-labelW-nodeW,x1=Math.round(x2*(narrow?0.42:0.38));
-  var H0=narrow?230:290,gap=8,minSlot=22,k=H0/total;
+  var bw=box.clientWidth,W=bw>0?bw:240,narrow=W<620,nodeW=10;
+  var labelW=narrow?Math.min(180,Math.round(W*0.46)):260;
+  var x2=W-labelW-nodeW,x1=Math.round(x2*(narrow?0.44:0.38));
+  var H0=narrow?230:290,gap=8,minSlot=narrow?34:22,k=H0/total;
   function place(list){
     var y=0;
     list.forEach(function(n){n.h=Math.max(2,n.v*k);n.slot=Math.max(n.h,minSlot);n.y=y+(n.slot-n.h)/2;y+=n.slot+gap;});
@@ -775,13 +784,30 @@ function renderFlow(P,A){
       var t2=m.h*l.v/Math.max(kt,m.v),tp=tipFor(l,{value:pct(l.v,m.v),label:'of '+m.label});
       link(ribbon(x1+nodeW,oy,oy+t2,x2,l.y,l.y+l.h),l.color,[l.id,m.id],tp);
       oy+=t2;
-      var amt=mny(l.v),aw=tw(amt,F3)+8;
-      node(l,x2,[l.id,m.id],tp,s('text',{x:x2+nodeW+8,y:l.y+l.h/2,'dominant-baseline':'central'},
-        s('tspan',{class:'nm'},fit(l.label,labelW-10-aw,F2)),s('tspan',{class:'am',dx:7},amt)));
+      var lx=x2+nodeW+8,ly=l.y+l.h/2,amt=mny(l.v),aw=tw(amt,F3)+8;
+      var lEl=narrow
+        ?s('text',{x:lx,y:ly,'dominant-baseline':'central'},
+          s('tspan',{class:'nm',x:lx,dy:-7},fit(l.label,labelW-10,F2)),
+          s('tspan',{class:'am',x:lx,dy:14},fit(amt,labelW-10,F3)))
+        :s('text',{x:lx,y:ly,'dominant-baseline':'central'},
+          s('tspan',{class:'nm'},fit(l.label,labelW-10-aw,F2)),s('tspan',{class:'am',dx:7},amt));
+      node(l,x2,[l.id,m.id],tp,lEl);
     });
-    var room=x2-x1-nodeW-18,am2=narrow?'':mny(m.v),aw2=am2?tw(am2,F3)+8:0;
-    node(m,x1,mk,tipFor(m),s('text',{class:'halo',x:x1+nodeW+8,y:m.y+m.h/2,'dominant-baseline':'central'},
-      s('tspan',{class:'nm b'},fit(m.label,room-aw2,F1)),am2?s('tspan',{class:'am',dx:7},am2):null));
+    var mx=x1+nodeW+8,my=m.y+m.h/2,room=x2-x1-nodeW-(narrow?14:18),am2=narrow?'':mny(m.v),aw2=am2?tw(am2,F3)+8:0;
+    var mEl;
+    if(narrow){
+      var lines=wrap2(m.label,room,F1);
+      mEl=lines.length>1
+        ?s('text',{class:'halo',x:mx,y:my,'dominant-baseline':'central'},
+          s('tspan',{class:'nm b',x:mx,dy:-7},lines[0]),' ',
+          s('tspan',{class:'nm b',x:mx,dy:14},lines[1]))
+        :s('text',{class:'halo',x:mx,y:my,'dominant-baseline':'central'},
+          s('tspan',{class:'nm b'},lines[0]));
+    }else{
+      mEl=s('text',{class:'halo',x:mx,y:my,'dominant-baseline':'central'},
+        s('tspan',{class:'nm b'},fit(m.label,room-aw2,F1)),am2?s('tspan',{class:'am',dx:7},am2):null);
+    }
+    node(m,x1,mk,tipFor(m),mEl);
   });
   var rootN={id:'root',label:rootLabel,v:total,color:'var(--ink2)',y:rootY,h:H0,slot:H0,sel:null};
   var allKeys=items.reduce(function(a,it){return a.concat(it.keys);},['root']);
@@ -793,6 +819,7 @@ function renderFlow(P,A){
     var sid=(S.sel.kind==='bucket'?'b:':'t:')+S.sel.value;
     if(items.some(function(it){return it.keys.indexOf(sid)>=0;}))mark(sid,'on');
   }
+  if(!retried&&typeof requestAnimationFrame==='function')requestAnimationFrame(function(){if(svg.parentNode===box&&box.clientWidth>0&&box.clientWidth!==W)renderFlow(P,A,true);});
 }
 
 /* ---------- budget against actual ---------- */
