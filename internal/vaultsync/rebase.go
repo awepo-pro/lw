@@ -476,8 +476,13 @@ func (r *runner) rebaseDiverged(ctx context.Context, st State, carry []carried, 
 	}
 
 	var createdFiles []string
+	var keptRef string
 	// From here the vault changes; any failure goes through giveUp.
 	giveUp := func(cause error) (State, bool, error) {
+		if keptRef != "" {
+			_, _ = r.out(ctx, "update-ref", "-d", keptRef)
+			keptRef = ""
+		}
 		for _, f := range createdFiles {
 			_ = os.Remove(f)
 		}
@@ -536,6 +541,7 @@ func (r *runner) rebaseDiverged(ctx context.Context, st State, carry []carried, 
 	})
 	afterRebase(ctx, r)
 	var allConflictCopies []string
+	keptByPath := map[string]KeptNewest{}
 	if rerr != nil {
 		conflicted := r.gitRebaseRunning(ctx)
 		if !conflicted {
@@ -544,7 +550,7 @@ func (r *runner) rebaseDiverged(ctx context.Context, st State, carry []carried, 
 			}
 			return st, false, wrap("rebase", rerr)
 		}
-		if r.o.ConflictCopy == nil {
+		if r.o.ConflictCopy == nil && r.o.NewestWins == nil {
 			if _, _, err := giveUp(nil); err != nil {
 				return st, false, err
 			}
@@ -568,17 +574,23 @@ func (r *runner) rebaseDiverged(ctx context.Context, st State, carry []carried, 
 				}
 				continue
 			}
-			// The conflict is RESOLVABLE only when EVERY unmerged path is a NOTE PATH
+			// The conflict is resolvable only when EVERY unmerged path is handled
+			// by NewestWins or ConflictCopy.
 			for _, p := range unmerged {
-				if !r.o.ConflictCopy(p) {
+				newest := r.o.NewestWins != nil && r.o.NewestWins(p)
+				copyable := r.o.ConflictCopy != nil && r.o.ConflictCopy(p)
+				if !newest && !copyable {
 					return giveUp(nil)
 				}
 			}
-			copies, err := r.resolveConflictPaths(ctx, unmerged, allConflictCopies, &createdFiles)
+			copies, kept, err := r.resolveConflictPaths(ctx, unmerged, allConflictCopies, &createdFiles, pre, &keptRef)
 			if err != nil {
 				return giveUp(err)
 			}
 			allConflictCopies = append(allConflictCopies, copies...)
+			for _, k := range kept {
+				keptByPath[k.Path] = k
+			}
 
 			if err := r.continueOrSkip(ctx); err != nil {
 				return giveUp(err)
@@ -594,9 +606,21 @@ func (r *runner) rebaseDiverged(ctx context.Context, st State, carry []carried, 
 	if err := r.saveRebaseState(ctx, state); err != nil {
 		return giveUp(err)
 	}
+	if keptRef != "" {
+		r.pruneKeptRefs(ctx)
+	}
+	var allKeptNewest []KeptNewest
+	if len(keptByPath) > 0 {
+		allKeptNewest = make([]KeptNewest, 0, len(keptByPath))
+		for _, k := range keptByPath {
+			allKeptNewest = append(allKeptNewest, k)
+		}
+		sort.Slice(allKeptNewest, func(i, j int) bool { return allKeptNewest[i].Path < allKeptNewest[j].Path })
+	}
 	out := st
 	out.Pulled, out.Rebased, out.Ahead, out.Behind = st.Behind, ahead, ahead, 0
 	out.ConflictCopies = allConflictCopies
+	out.KeptNewest = allKeptNewest
 	// Checked before the tails go back, as after a fast-forward: they are
 	// uncommitted changes, and verifyCheckout reads any difference as a collision.
 	checkoutErr := r.verifyCheckout(ctx)

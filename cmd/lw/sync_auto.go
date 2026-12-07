@@ -70,6 +70,7 @@ type autoSync struct {
 	said               map[string]bool // storage lines a CLI verb already printed (storageSay)
 	warnedRemote       bool            // the "remote cannot hold storage files" line was said (once per run, X-7)
 	lastConflictCopies []string
+	lastKeptNewest     []vaultsync.KeptNewest
 }
 
 // notSyncingLine is what a writing verb says when [sync] remotes are
@@ -166,6 +167,7 @@ func (a *autoSync) options() vaultsync.Options {
 		Timeout:      remoteBudget(syncAutoTimeout, len(a.remotes)),
 		AppendOnly:   syncAppendOnly,
 		Quiesce:      quiesceVault(a.root),
+		NewestWins:   isNewestWinsPath,
 		ConflictCopy: isConflictCopyableNote,
 	}
 }
@@ -364,6 +366,7 @@ func (a *autoSync) pull() {
 		fmt.Fprintln(os.Stderr, rebasedLine("sync: ", st.Rebased, st.Remote))
 		printConflictCopiesKept(os.Stderr, "sync: ", st.ConflictCopies)
 	}
+	a088PrintKeptNewest(os.Stderr, "sync: ", st.KeptNewest)
 }
 
 // recoverRebase undoes a rebase a crashed process left in the vault and says so
@@ -518,6 +521,7 @@ func (a *autoSync) commitAndPull(ctx context.Context) (vaultsync.State, error) {
 	if a != nil {
 		a.mu.Lock()
 		a.lastConflictCopies = st.ConflictCopies
+		a.lastKeptNewest = st.KeptNewest
 		a.mu.Unlock()
 	}
 	if errors.Is(err, vaultsync.ErrDirty) {
@@ -530,6 +534,12 @@ func (a *autoSync) commitAndPull(ctx context.Context) (vaultsync.State, error) {
 			return st, nil
 		}
 		st, err = pull()
+		if a != nil && err == nil {
+			a.mu.Lock()
+			a.lastConflictCopies = st.ConflictCopies
+			a.lastKeptNewest = st.KeptNewest
+			a.mu.Unlock()
+		}
 		if errors.Is(err, vaultsync.ErrDirty) {
 			return st, nil
 		}
@@ -641,6 +651,8 @@ func (a *autoSync) report(w io.Writer, res syncPushResult) {
 	a.notes = nil
 	copies := a.lastConflictCopies
 	a.lastConflictCopies = nil
+	kept := a.lastKeptNewest
+	a.lastKeptNewest = nil
 	a.mu.Unlock()
 	for _, line := range notes {
 		fmt.Fprintln(w, line)
@@ -652,6 +664,7 @@ func (a *autoSync) report(w io.Writer, res syncPushResult) {
 		fmt.Fprintln(w, rebasedLine("sync: ", res.Rebased, res.Remote))
 		printConflictCopiesKept(w, "sync: ", copies)
 	}
+	a088PrintKeptNewest(w, "sync: ", kept)
 	switch {
 	case res.Err != nil:
 		fmt.Fprintln(w, pushFailureLine(res))
