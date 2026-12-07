@@ -191,9 +191,16 @@ func clearHubDiverged(root string) {
 }
 
 func lockVaultWait(root string, timeout time.Duration) (func(), error) {
+	return b088LockVaultWaitCtx(context.Background(), root, timeout)
+}
+
+func b088LockVaultWaitCtx(ctx context.Context, root string, timeout time.Duration) (func(), error) {
 	deadline := time.Now().Add(timeout)
 	backoff := 25 * time.Millisecond
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		release, err := lockVault(root)
 		if err == nil {
 			return release, nil
@@ -204,11 +211,42 @@ func lockVaultWait(root string, timeout time.Duration) (func(), error) {
 		if time.Now().After(deadline) {
 			return nil, err
 		}
-		time.Sleep(backoff)
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
 		if backoff < 250*time.Millisecond {
 			backoff *= 2
 		}
 	}
+}
+
+func b088GuardVaultWait(ctx context.Context, root string, timeout time.Duration) error {
+	release, err := b088LockVaultWaitCtx(ctx, root, timeout)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return noInterruptedCommit(root)
+}
+
+func b088CommitWorkLockedWait(ctx context.Context, root string, o vaultsync.Options, timeout time.Duration, msg ...string) (bool, error) {
+	release, err := b088LockVaultWaitCtx(ctx, root, timeout)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	if err := noInterruptedCommit(root); err != nil {
+		return false, err
+	}
+	m := syncCommitMessage(root)
+	if len(msg) > 0 && msg[0] != "" {
+		m = msg[0]
+	}
+	return syncCommitWork(o, m)
 }
 
 type healedPathInfo struct {
@@ -584,13 +622,13 @@ func setupHubWiring(vaultPath string, overridePort int, devicesPath string) (roo
 			return res
 		}
 
-		if err := guardVault(root); err != nil {
+		if err := b088GuardVaultWait(ctx, root, 15*time.Second); err != nil {
 			return logResult(syncPushResult{Err: err})
 		}
 		if _, err := vaultsync.Recover(ctx, syncOpts); err != nil {
 			return logResult(syncPushResult{Err: err})
 		}
-		if _, err := commitWorkLocked(root, syncOpts, "hub: sweep"); err != nil {
+		if _, err := b088CommitWorkLockedWait(ctx, root, syncOpts, 15*time.Second, "hub: sweep"); err != nil {
 			return logResult(syncPushResult{Err: err})
 		}
 		storageErr := storageUpload(ctx, root, syncOpts)
@@ -634,7 +672,12 @@ func setupHubWiring(vaultPath string, overridePort int, devicesPath string) (roo
 		return logResult(syncPushResult{Remote: stPush.Remote, Pushed: stPush.Pushed, Pulled: stPull.Pulled, Rebased: stPull.Rebased, StorageErr: storageErr})
 	}
 
-	pusher = newSyncPusher(runPush, 1*time.Second)
+	pusher = newRetryingSyncPusher(
+		runPush,
+		1*time.Second,
+		[]time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute},
+		func(syncPushResult) bool { return !isHubDiverged(root) },
+	)
 
 	hubRefreshMu.Lock()
 	lastHubRefresh = time.Now()
@@ -824,7 +867,7 @@ func cmdHubServe(args []string) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = srv.Shutdown(shutdownCtx)
 		cancel()
-		pusher.Flush(20*time.Second, nil)
+		pusher.Flush(20*time.Second, func() bool { return syncNeedsPush(root) })
 		return nil
 	case err := <-serverErr:
 		close(stopTicker)

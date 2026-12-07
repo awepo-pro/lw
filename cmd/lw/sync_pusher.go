@@ -25,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -61,18 +62,22 @@ const syncCancelGrace = 3 * time.Second
 
 // syncPusher serialises and coalesces the pushes a session triggers.
 type syncPusher struct {
-	run      func(ctx context.Context) syncPushResult
-	debounce time.Duration
+	run       func(ctx context.Context) syncPushResult
+	debounce  time.Duration
+	retry     []time.Duration
+	retryable func(syncPushResult) bool
 
 	ctx    context.Context // cancelled by Flush when the budget runs out
 	cancel context.CancelFunc
 
-	mu     sync.Mutex
-	state  pusherState
-	queued bool          // a trigger arrived during a push
-	closed bool          // Flush has begun: triggers are ignored
-	timer  *time.Timer   // the debounce, while state is pusherWaiting
-	idle   chan struct{} // closed while state is pusherIdle
+	mu       sync.Mutex
+	state    pusherState
+	queued   bool          // a trigger arrived during a push
+	closed   bool          // Flush has begun: triggers are ignored
+	timer    *time.Timer   // the debounce or retry wait, while state is pusherWaiting
+	timerGen uint64        // incremented on each arm; stale timer firings are ignored
+	failures int           // consecutive failed attempts since the last success
+	idle     chan struct{} // closed while state is pusherIdle
 
 	// The session's tally, for Flush's report.
 	total   int
@@ -85,12 +90,41 @@ type syncPusher struct {
 }
 
 // newSyncPusher returns an idle pusher that calls run for each push and waits
-// debounce after a trigger before it does.
+// debounce after a trigger before it does. It does not retry failed pushes.
 func newSyncPusher(run func(ctx context.Context) syncPushResult, debounce time.Duration) *syncPusher {
+	return newRetryingSyncPusher(run, debounce, nil, nil)
+}
+
+// newRetryingSyncPusher returns an idle pusher that retries failed pushes on
+// the retry schedule when retryable(res) is true (or retryable is nil). The
+// wait caps at retry[len(retry)-1] and resets after a successful push.
+func newRetryingSyncPusher(run func(ctx context.Context) syncPushResult, debounce time.Duration, retry []time.Duration, retryable func(syncPushResult) bool) *syncPusher {
 	ctx, cancel := context.WithCancel(context.Background())
 	idle := make(chan struct{})
 	close(idle)
-	return &syncPusher{run: run, debounce: debounce, ctx: ctx, cancel: cancel, idle: idle}
+	var backoff []time.Duration
+	if len(retry) > 0 {
+		backoff = append([]time.Duration(nil), retry...)
+	}
+	return &syncPusher{
+		run:       run,
+		debounce:  debounce,
+		retry:     backoff,
+		retryable: retryable,
+		ctx:       ctx,
+		cancel:    cancel,
+		idle:      idle,
+	}
+}
+
+// armLocked starts a timer for d under p.mu, superseding any earlier timer.
+func (p *syncPusher) armLocked(d time.Duration) {
+	if p.timer != nil {
+		p.timer.Stop()
+	}
+	p.timerGen++
+	gen := p.timerGen
+	p.timer = time.AfterFunc(d, func() { p.fire(gen) })
 }
 
 // Trigger says the vault changed and should be pushed. It never blocks and is
@@ -106,19 +140,19 @@ func (p *syncPusher) Trigger() {
 	case pusherIdle:
 		p.state = pusherWaiting
 		p.idle = make(chan struct{})
-		p.timer = time.AfterFunc(p.debounce, p.fire)
+		p.armLocked(p.debounce)
 	case pusherWaiting:
-		p.timer.Reset(p.debounce)
+		p.armLocked(p.debounce)
 	case pusherRunning:
 		p.queued = true
 	}
 }
 
-// fire is the debounce timer's function: the triggers have been quiet, so push.
-func (p *syncPusher) fire() {
+// fire is the debounce or retry timer's function: the wait ended, so push.
+func (p *syncPusher) fire(gen uint64) {
 	p.mu.Lock()
-	if p.state != pusherWaiting {
-		// A stale timer: a Reset raced the firing, and the push it asked for is
+	if p.state != pusherWaiting || gen != p.timerGen {
+		// A stale timer: a Reset/arm superseded it, or the push it asked for is
 		// already running or has been taken by Flush.
 		p.mu.Unlock()
 		return
@@ -135,14 +169,29 @@ func (p *syncPusher) fire() {
 	p.mu.Unlock()
 
 	res := p.runOnce(p.ctx)
+	shouldRetry := false
+	if res.Err != nil && len(p.retry) > 0 {
+		shouldRetry = p.retryable == nil || p.retryable(res)
+	}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.record(res)
+	if res.Err == nil {
+		p.failures = 0
+	}
 	if p.queued && !p.closed {
 		p.queued = false
 		p.state = pusherWaiting
-		p.timer = time.AfterFunc(p.debounce, p.fire)
+		p.armLocked(p.debounce)
+		return
+	}
+	if res.Err != nil && shouldRetry && !p.closed {
+		p.failures++
+		d := p.retry[min(p.failures-1, len(p.retry)-1)]
+		slog.Info("hub: push failed, retrying", "in", d, "attempt", p.failures, "err", res.Err)
+		p.state = pusherWaiting
+		p.armLocked(d)
 		return
 	}
 	p.state = pusherIdle
