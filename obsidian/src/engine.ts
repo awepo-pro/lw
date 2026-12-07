@@ -34,14 +34,15 @@ export interface VaultIO {
 }
 
 export type Op =
-  | { type: "put"; path: string; base?: string }
-  | { type: "del"; path: string; base: string };
+  | { type: "put"; path: string; base?: string; renameFrom?: string }
+  | { type: "del"; path: string; base: string; renameTo?: string };
 
 export interface State {
   head: string;
   files: Record<string, string>; // path -> recorded sha
   queue: Op[];
   deviceId: string;
+  renamePairs?: Record<string, string>; // new path -> old path
 }
 
 export interface SyncEngineOptions {
@@ -139,12 +140,42 @@ export class SyncEngine {
   }
 
   queueRename(oldPath: string, newPath: string): void {
+    const isCaseOnly =
+      oldPath !== newPath && oldPath.toLowerCase() === newPath.toLowerCase();
+
+    if (isCaseOnly) {
+      if (checkPath(oldPath).ok) {
+        const recorded = this.options.state.files[oldPath];
+        if (recorded) {
+          this.options.state.queue.push({
+            type: "del",
+            path: oldPath,
+            base: recorded,
+            renameTo: newPath,
+          });
+        }
+      }
+      if (checkPath(newPath).ok) {
+        this.options.state.queue.push({
+          type: "put",
+          path: newPath,
+          base: "new",
+          renameFrom: oldPath,
+        });
+      }
+      void this.saveState();
+      return;
+    }
+
+    let putQueued = false;
+    let delQueued = false;
     if (checkPath(newPath).ok) {
       this.options.state.queue.push({
         type: "put",
         path: newPath,
         base: "new",
       });
+      putQueued = true;
     }
     if (checkPath(oldPath).ok) {
       const recorded = this.options.state.files[oldPath];
@@ -154,7 +185,14 @@ export class SyncEngine {
           path: oldPath,
           base: recorded,
         });
+        delQueued = true;
       }
+    }
+    if (putQueued && delQueued && oldPath !== newPath) {
+      if (!this.options.state.renamePairs) {
+        this.options.state.renamePairs = {};
+      }
+      this.options.state.renamePairs[newPath] = oldPath;
     }
     void this.saveState();
   }
@@ -262,6 +300,110 @@ export class SyncEngine {
     return res;
   }
 
+  private clearRenamePairsForOld(oldPath: string): void {
+    const pairs = this.options.state.renamePairs;
+    if (!pairs) {
+      return;
+    }
+    for (const [newPath, old] of Object.entries(pairs)) {
+      if (old === oldPath) {
+        delete pairs[newPath];
+      }
+    }
+  }
+
+  private async dropRefusedOp(
+    op: CoalescedOp,
+    reason: string,
+    coalesced: CoalescedOp[]
+  ): Promise<string> {
+    const opRenameFroms: string[] = [];
+    let pairedOld: string | undefined;
+
+    if (op.type === "put") {
+      for (const entry of op.entries) {
+        if (
+          entry.type === "put" &&
+          entry.renameFrom &&
+          !opRenameFroms.includes(entry.renameFrom)
+        ) {
+          opRenameFroms.push(entry.renameFrom);
+        }
+      }
+      const pairs = this.options.state.renamePairs;
+      if (pairs && Object.prototype.hasOwnProperty.call(pairs, op.path)) {
+        pairedOld = pairs[op.path];
+        delete pairs[op.path];
+      }
+    } else if (op.type === "del") {
+      this.clearRenamePairsForOld(op.path);
+    }
+
+    coalesced.shift();
+    const entrySet = new Set(op.entries);
+    this.options.state.queue = this.options.state.queue.filter(
+      (q) => !entrySet.has(q)
+    );
+
+    const noticedOldPaths: string[] = [];
+
+    if (opRenameFroms.length > 0) {
+      const renameFromSet = new Set(opRenameFroms);
+      this.options.state.queue = this.options.state.queue.filter(
+        (q) =>
+          !(
+            q.type === "del" &&
+            renameFromSet.has(q.path) &&
+            q.renameTo === op.path
+          )
+      );
+      for (let i = coalesced.length - 1; i >= 0; i--) {
+        const next = coalesced[i];
+        if (
+          next.type === "del" &&
+          renameFromSet.has(next.path) &&
+          next.entries.some((e) => e.type === "del" && e.renameTo === op.path)
+        ) {
+          coalesced.splice(i, 1);
+        }
+      }
+      for (const oldPath of opRenameFroms) {
+        if (!noticedOldPaths.includes(oldPath)) {
+          noticedOldPaths.push(oldPath);
+        }
+      }
+    }
+
+    if (pairedOld) {
+      this.options.state.queue = this.options.state.queue.filter(
+        (q) => !(q.type === "del" && q.path === pairedOld)
+      );
+      for (let i = coalesced.length - 1; i >= 0; i--) {
+        const next = coalesced[i];
+        if (next.type === "del" && next.path === pairedOld) {
+          coalesced.splice(i, 1);
+        }
+      }
+      if (!noticedOldPaths.includes(pairedOld)) {
+        noticedOldPaths.push(pairedOld);
+      }
+    }
+
+    let lastError = `${op.path}: ${reason}`;
+    if (noticedOldPaths.length > 0) {
+      for (const oldPath of noticedOldPaths) {
+        const msg = `${op.path}: ${reason}; the hub keeps ${oldPath}`;
+        lastError = msg;
+        this.options.onNotice?.(msg);
+      }
+    } else {
+      this.options.onNotice?.(lastError);
+    }
+
+    await this.saveState();
+    return lastError;
+  }
+
   async flush(): Promise<void> {
     let lastError = "";
     let canReportStatus = false;
@@ -318,13 +460,7 @@ export class SyncEngine {
             const bytes = await this.options.vault.read(op.path);
             if (bytes !== null) {
               if (bytes.length > MAX_BODY_BYTES) {
-                const reason = CODE_TOO_LARGE;
-                lastError = `${op.path}: ${reason}`;
-                this.options.onNotice?.(`${op.path}: ${reason}`);
-                coalesced.shift();
-                const entrySet = new Set(op.entries);
-                this.options.state.queue = this.options.state.queue.filter((q) => !entrySet.has(q));
-                await this.saveState();
+                lastError = await this.dropRefusedOp(op, CODE_TOO_LARGE, coalesced);
                 continue;
               }
 
@@ -357,6 +493,15 @@ export class SyncEngine {
             }
           }
 
+          if (op.type === "put") {
+            const pairs = this.options.state.renamePairs;
+            if (pairs && Object.prototype.hasOwnProperty.call(pairs, op.path)) {
+              delete pairs[op.path];
+            }
+          } else if (op.type === "del") {
+            this.clearRenamePairsForOld(op.path);
+          }
+
           coalesced.shift();
           const entrySet = new Set(op.entries);
           this.options.state.queue = this.options.state.queue.filter((q) => !entrySet.has(q));
@@ -369,13 +514,7 @@ export class SyncEngine {
               err.code === CODE_BAD_REQUEST ||
               err.code === CODE_CASE_COLLISION)
           ) {
-            const reason = err.code;
-            lastError = `${op.path}: ${reason}`;
-            this.options.onNotice?.(`${op.path}: ${reason}`);
-            coalesced.shift();
-            const entrySet = new Set(op.entries);
-            this.options.state.queue = this.options.state.queue.filter((q) => !entrySet.has(q));
-            await this.saveState();
+            lastError = await this.dropRefusedOp(op, err.code, coalesced);
             continue;
           }
           if (err instanceof HubError && err.code === CODE_DEVICE_PENDING) {
@@ -482,13 +621,32 @@ export class SyncEngine {
       return filesSynced;
     }
 
+    let vaultExactPaths: Set<string> | null = null;
+    let vaultLowerPaths: Set<string> | null = null;
+    const ensureVaultPathSets = async (): Promise<{
+      exact: Set<string>;
+      lower: Set<string>;
+    }> => {
+      if (vaultExactPaths === null || vaultLowerPaths === null) {
+        const listed = await this.options.vault.list();
+        vaultExactPaths = new Set(listed);
+        vaultLowerPaths = new Set(listed.map((p) => p.toLowerCase()));
+      }
+      return { exact: vaultExactPaths, lower: vaultLowerPaths };
+    };
+
     for (const c of changes.changed) {
       if (this.options.state.queue.some((q) => q.path === c.path)) {
         continue;
       }
-      const localBytes = await this.options.vault.read(c.path);
 
       if (c.sha256 === null) {
+        const { exact, lower } = await ensureVaultPathSets();
+        if (!exact.has(c.path) && lower.has(c.path.toLowerCase())) {
+          delete this.options.state.files[c.path];
+          continue;
+        }
+        const localBytes = await this.options.vault.read(c.path);
         if (!localBytes) {
           delete this.options.state.files[c.path];
           continue;
@@ -509,6 +667,7 @@ export class SyncEngine {
           filesSynced++;
         }
       } else {
+        const localBytes = await this.options.vault.read(c.path);
         if (!localBytes) {
           const hubFile = await this.options.client.getFile(c.path);
           const ok = await this.options.vault.writeIfUnchanged(c.path, null, hubFile.data);
@@ -550,6 +709,7 @@ export class SyncEngine {
   private async reconcileFull(changes: Changes): Promise<number> {
     const files = changes.files || [];
     const manifestMap = new Map(files.map((f) => [f.path, f.sha256]));
+    const manifestLower = new Set(files.map((f) => f.path.toLowerCase()));
     let filesSynced = 0;
 
     for (const f of files) {
@@ -593,8 +753,23 @@ export class SyncEngine {
     }
 
     const localPaths = await this.options.vault.list();
+    const localExact = new Set(localPaths);
+    const localLower = new Set(localPaths.map((p) => p.toLowerCase()));
+    for (const recordedPath of Object.keys(this.options.state.files)) {
+      if (
+        !manifestMap.has(recordedPath) &&
+        !localExact.has(recordedPath) &&
+        localLower.has(recordedPath.toLowerCase())
+      ) {
+        delete this.options.state.files[recordedPath];
+      }
+    }
     for (const p of localPaths) {
       if (manifestMap.has(p)) {
+        continue;
+      }
+      if (manifestLower.has(p.toLowerCase())) {
+        delete this.options.state.files[p];
         continue;
       }
       const recorded = this.options.state.files[p];

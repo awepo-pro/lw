@@ -10,12 +10,37 @@ export function nodeSha256(bytes: Uint8Array): string {
 
 export class FakeVaultIO implements VaultIO {
   files = new Map<string, Uint8Array>();
+  caseInsensitive = false;
+  listCallCount = 0;
   getRecordedSha?: (path: string) => string | undefined;
   throwOnReadPaths?: Set<string>;
   onBeforeGuardedWrite?: (p: string, expectedSha: string | null) => Promise<void> | void;
   onBeforeGuardedRemove?: (p: string, expectedSha: string) => Promise<void> | void;
 
+  constructor(opts?: { caseInsensitive?: boolean }) {
+    if (opts?.caseInsensitive) {
+      this.caseInsensitive = true;
+    }
+  }
+
+  private resolvePath(p: string): string | undefined {
+    if (this.files.has(p)) {
+      return p;
+    }
+    if (!this.caseInsensitive) {
+      return undefined;
+    }
+    const target = p.toLowerCase();
+    for (const key of this.files.keys()) {
+      if (key.toLowerCase() === target) {
+        return key;
+      }
+    }
+    return undefined;
+  }
+
   async list(): Promise<string[]> {
+    this.listCallCount += 1;
     const res: string[] = [];
     for (const p of this.files.keys()) {
       try {
@@ -33,18 +58,23 @@ export class FakeVaultIO implements VaultIO {
     if (this.throwOnReadPaths?.has(p)) {
       throw new Error(`Disk read error on ${p}`);
     }
-    const data = this.files.get(p);
+    const key = this.resolvePath(p);
+    if (key === undefined) {
+      return null;
+    }
+    const data = this.files.get(key);
     return data ? new Uint8Array(data) : null;
   }
 
   async write(p: string, bytes: Uint8Array): Promise<void> {
     const stack = new Error().stack || "";
     const isEngine = stack.includes("engine.ts");
+    const key = this.resolvePath(p);
 
-    if (this.getRecordedSha && this.files.has(p)) {
-      const current = this.files.get(p)!;
+    if (this.getRecordedSha && key !== undefined) {
+      const current = this.files.get(key)!;
       const currentSha = nodeSha256(current);
-      const recorded = this.getRecordedSha(p);
+      const recorded = this.getRecordedSha(key) ?? this.getRecordedSha(p);
       const newSha = nodeSha256(bytes);
       const violated =
         recorded !== undefined
@@ -58,17 +88,18 @@ export class FakeVaultIO implements VaultIO {
         }
       }
     }
-    this.files.set(p, new Uint8Array(bytes));
+    this.files.set(key ?? p, new Uint8Array(bytes));
   }
 
   async remove(p: string): Promise<void> {
     const stack = new Error().stack || "";
     const isEngine = stack.includes("engine.ts");
+    const key = this.resolvePath(p);
 
-    if (this.getRecordedSha && this.files.has(p)) {
-      const current = this.files.get(p)!;
+    if (this.getRecordedSha && key !== undefined) {
+      const current = this.files.get(key)!;
       const currentSha = nodeSha256(current);
-      const recorded = this.getRecordedSha(p);
+      const recorded = this.getRecordedSha(key) ?? this.getRecordedSha(p);
       const violated = recorded === undefined || currentSha !== recorded;
       if (violated) {
         if (isEngine || p === "notes/safety.md") {
@@ -78,23 +109,26 @@ export class FakeVaultIO implements VaultIO {
         }
       }
     }
-    this.files.delete(p);
+    if (key !== undefined) {
+      this.files.delete(key);
+    }
   }
 
   async exists(p: string): Promise<boolean> {
-    return this.files.has(p);
+    return this.resolvePath(p) !== undefined;
   }
 
   async writeIfUnchanged(p: string, expectedSha: string | null, bytes: Uint8Array): Promise<boolean> {
     if (this.onBeforeGuardedWrite) {
       await this.onBeforeGuardedWrite(p, expectedSha);
     }
-    const current = this.files.get(p);
+    const key = this.resolvePath(p);
+    const current = key !== undefined ? this.files.get(key) : undefined;
     const currentSha = current ? nodeSha256(current) : null;
     if (currentSha !== expectedSha) {
       return false;
     }
-    this.files.set(p, new Uint8Array(bytes));
+    this.files.set(key ?? p, new Uint8Array(bytes));
     return true;
   }
 
@@ -102,12 +136,13 @@ export class FakeVaultIO implements VaultIO {
     if (this.onBeforeGuardedRemove) {
       await this.onBeforeGuardedRemove(p, expectedSha);
     }
-    const current = this.files.get(p);
+    const key = this.resolvePath(p);
+    const current = key !== undefined ? this.files.get(key) : undefined;
     const currentSha = current ? nodeSha256(current) : null;
     if (currentSha !== expectedSha || !current) {
       return false;
     }
-    this.files.delete(p);
+    this.files.delete(key!);
     return true;
   }
 }
@@ -130,6 +165,7 @@ export class FakeHub {
   simulateNetworkError = false;
   simulateDevicePending = false;
   forceFullChanges = false;
+  enforceCaseCollision = false;
   pathErrors = new Map<string, { status: number; code: string; message: string }>();
   onDelete?: (path: string, base: string) => { result: string } | null;
   onPut?: (path: string, base: string, bodyBytes: Uint8Array) => {
@@ -203,6 +239,24 @@ export class FakeHub {
       result.push({ path, sha256: sha });
     }
     return result.sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  private findCaseCollision(targetPath: string): string | null {
+    const targetSegs = targetPath.split("/");
+    for (const existing of this.files.keys()) {
+      const existingSegs = existing.split("/");
+      const limit = Math.min(targetSegs.length, existingSegs.length);
+      for (let i = 0; i < limit; i++) {
+        if (targetSegs[i] === existingSegs[i]) {
+          continue;
+        }
+        if (targetSegs[i].toLowerCase() === existingSegs[i].toLowerCase()) {
+          return existing;
+        }
+        break;
+      }
+    }
+    return null;
   }
 
   get requestHandler(): RequestFn {
@@ -294,6 +348,23 @@ export class FakeHub {
       if (pathname === "/v1/file" && method === "PUT") {
         const path = urlObj.searchParams.get("path") || "";
         const base = urlObj.searchParams.get("base") || "";
+        if (this.enforceCaseCollision) {
+          const clash = this.findCaseCollision(path);
+          if (clash !== null) {
+            const errBody = {
+              error: {
+                code: "case_collision",
+                message: `case collision: ${path} conflicts with existing ${clash}`,
+              },
+            };
+            return {
+              status: 409,
+              headers: { "content-type": "application/json" },
+              json: errBody,
+              text: JSON.stringify(errBody),
+            };
+          }
+        }
         let bodyBytes: Uint8Array;
         if (param.body instanceof Uint8Array) {
           bodyBytes = param.body;
@@ -391,6 +462,23 @@ export class FakeHub {
       if (pathname === "/v1/file" && method === "DELETE") {
         const path = urlObj.searchParams.get("path") || "";
         const base = urlObj.searchParams.get("base") || "";
+        if (this.enforceCaseCollision) {
+          const clash = this.findCaseCollision(path);
+          if (clash !== null) {
+            const errBody = {
+              error: {
+                code: "case_collision",
+                message: `case collision: ${path} conflicts with existing ${clash}`,
+              },
+            };
+            return {
+              status: 409,
+              headers: { "content-type": "application/json" },
+              json: errBody,
+              text: JSON.stringify(errBody),
+            };
+          }
+        }
 
         if (this.onDelete) {
           const custom = this.onDelete(path, base);

@@ -192,6 +192,7 @@ export default class LWSyncPlugin extends Plugin {
       files: loaded?.state?.files || {},
       queue: loaded?.state?.queue || [],
       deviceId,
+      ...(loaded?.state?.renamePairs ? { renamePairs: loaded.state.renamePairs } : {}),
     };
   }
 
