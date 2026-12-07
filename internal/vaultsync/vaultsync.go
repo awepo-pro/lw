@@ -27,6 +27,10 @@ import (
 	"github.com/awepo-pro/lw/internal/vault"
 )
 
+// IgnoreVersion is the version of the managed .gitignore (088 A5).
+// Version 1 is unstamped so Ignore stays byte-identical to v2.68.0.
+const IgnoreVersion = 1
+
 // Ignore is the managed .gitignore: the per-PC state that never syncs. The
 // index is derived and rebuilt after a pull, the cache, tmp, lock, logs and
 // traces belong to the machine that produced them, an open changeset is
@@ -36,8 +40,9 @@ import (
 // shows; synced, either would leave each such PC "ahead" and diverged on
 // every sync (A-042-3). Receipts under /ledger/receipts/ are per-PC bytes
 // until lw storage carries them (074 S2). Obsidian's settings and plugins still sync.
-// CommitWork rewrites the file whenever its bytes differ, so every PC agrees
-// on what is excluded.
+// CommitWork rewrites the file whenever its bytes differ, unless the file
+// carries a "# lw-ignore-version: N" stamp with N > IgnoreVersion. A future
+// change to the list must bump IgnoreVersion and add the stamp line to Ignore.
 const Ignore = "# managed by lw sync: per-PC state, never synced\n" +
 	"/.llmwiki/index.gob\n" +
 	"/.llmwiki/cache/\n" +
@@ -79,6 +84,11 @@ type Options struct {
 	// must still be able to take another PC's commits.
 	AppendOnly []string
 
+	// NewestWins reports whether an unmerged path from a rebase conflict is
+	// settled by keeping the side whose last commit is newer (088 A1). Checked
+	// before ConflictCopy. nil = no path is.
+	NewestWins func(path string) bool
+
 	// ConflictCopy reports whether an unmerged path from a rebase conflict
 	// may be resolved as a conflict copy (083 S1b). When nil, every conflict
 	// is refused.
@@ -117,6 +127,16 @@ type State struct {
 	// ConflictCopies lists the vault-relative paths of conflict copies
 	// written during rebase conflict resolution (083 S1b).
 	ConflictCopies []string
+
+	// KeptNewest lists the paths NewestWins settled during the rebase (088 A1).
+	KeptNewest []KeptNewest
+}
+
+// KeptNewest describes a path settled by Options.NewestWins during a rebase.
+type KeptNewest struct {
+	Path   string // vault-relative, slash-separated
+	Winner string // "local" (this PC) or "remote"
+	Other  string // where the losing bytes are: "commit <sha7>" (remote lost) or "refs/lw/kept/<name>" (local lost)
 }
 
 // Diverged reports that both sides have commits the other lacks.

@@ -31,6 +31,8 @@ type watchLoop struct {
 	cycle                    func() error                     // one full sync, as plain `lw sync`
 	logf                     func(format string, a ...any)    // one line per call
 	collect                  func(today string) error         // runs batch collect + import before cycle
+	vaultRoot                string
+	notify                   func(title, body string) error // nil = off
 
 	retry            bool
 	firstDirty       time.Time
@@ -45,6 +47,57 @@ type watchLoop struct {
 	lastCollectDay   string
 	lastCollectErr   string
 	nextCollectRetry time.Time
+	failingSince     time.Time
+	episodeHadCycle  bool
+	notifiedStopped  bool
+	notifyErrLogged  bool
+}
+
+const a088NotifyAfter = 10 * time.Minute
+
+func (w *watchLoop) emitNotify(title, body string) {
+	if w.notify == nil {
+		return
+	}
+	if err := w.notify(title, body); err != nil {
+		if !w.notifyErrLogged {
+			if w.logf != nil {
+				w.logf("sync: desktop notification failed: %v", err)
+			}
+			w.notifyErrLogged = true
+		}
+	}
+	if w.logf != nil {
+		w.logf("sync: notified: %s", firstLine(body))
+	}
+}
+
+func (w *watchLoop) noteFailure(err error, currentTime time.Time, fromCycle bool) {
+	if w.failingSince.IsZero() {
+		w.failingSince = currentTime
+	}
+	if fromCycle {
+		w.episodeHadCycle = true
+	}
+	if !w.notifiedStopped && (errors.Is(err, vaultsync.ErrDiverged) || currentTime.Sub(w.failingSince) >= a088NotifyAfter) {
+		w.notifiedStopped = true
+		body := "sync stopped: " + a088TruncateUTF8(firstLine(err.Error()), 200) + "\nrun: lw sync --vault " + w.vaultRoot
+		w.emitNotify("lw sync", body)
+	}
+}
+
+func (w *watchLoop) noteRecovery() {
+	if w.failingSince.IsZero() {
+		return
+	}
+	wasNotified := w.notifiedStopped
+	w.failingSince = time.Time{}
+	w.episodeHadCycle = false
+	w.notifiedStopped = false
+	if wasNotified {
+		w.emitNotify("lw sync", "sync works again")
+	}
+	w.notifyErrLogged = false
 }
 
 func isSyncBusy(err error) bool {
@@ -103,6 +156,7 @@ func (w *watchLoop) recordCycleResultWithCollect(err error, currentTime time.Tim
 			}
 		}
 		w.backoffUntil = currentTime.Add(w.backoffDuration)
+		w.noteFailure(err, currentTime, true)
 		return
 	}
 
@@ -110,6 +164,7 @@ func (w *watchLoop) recordCycleResultWithCollect(err error, currentTime time.Tim
 	if w.lastCycleErr != "" || w.backoffDuration > 0 {
 		w.logf("sync: recovered")
 	}
+	w.noteRecovery()
 	w.retry = false
 	w.lastCycleErr = ""
 	w.backoffDuration = 0
@@ -184,6 +239,7 @@ func (w *watchLoop) step() {
 
 	// Remote check (W4)
 	remoteTrigger := false
+	remoteOK := false
 	remoteDue := w.nextRemoteCheck.IsZero() || !currentTime.Before(w.nextRemoteCheck)
 	if !retryTrigger && !localTrigger && remoteDue {
 		w.nextRemoteCheck = currentTime.Add(w.interval)
@@ -194,9 +250,11 @@ func (w *watchLoop) step() {
 				w.logf("sync: %v", rerr)
 				w.lastRemoteErr = errStr
 			}
+			w.noteFailure(rerr, currentTime, false)
 			return
 		}
 		w.lastRemoteErr = ""
+		remoteOK = true
 		if changed {
 			remoteTrigger = true
 		}
@@ -206,6 +264,9 @@ func (w *watchLoop) step() {
 	dateTrigger := (w.collect != nil && ((today != w.lastCollectDay && w.nextCollectRetry.IsZero()) || (!w.nextCollectRetry.IsZero() && !currentTime.Before(w.nextCollectRetry))))
 
 	if !retryTrigger && !localTrigger && !remoteTrigger && !dateTrigger {
+		if remoteOK && !w.episodeHadCycle {
+			w.noteRecovery()
+		}
 		return
 	}
 
@@ -398,7 +459,15 @@ func (ct *collectTracker) filterAndPrint(tw io.Writer, output string) bool {
 	return false
 }
 
-func cmdSyncWatch(args []string, vaultDefault string) error {
+type a088WatchConfig struct {
+	vaultPath string
+	interval  time.Duration
+	quiet     time.Duration
+	collect   bool
+	noNotify  bool
+}
+
+func a088ParseWatchFlags(args []string, vaultDefault string) (a088WatchConfig, error) {
 	fs := flag.NewFlagSet("sync watch", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() { syncUsage(os.Stderr) }
@@ -406,27 +475,73 @@ func cmdSyncWatch(args []string, vaultDefault string) error {
 	intervalFlag := fs.Duration("interval", 15*time.Second, "remote check interval (minimum 5s)")
 	quietFlag := fs.Duration("quiet", 3*time.Second, "debounce quiet time (minimum 1s)")
 	collectFlag := fs.Bool("collect", false, "run daily batch collect and import before sync")
+	noNotifyFlag := fs.Bool("no-notify", false, "disable desktop notifications when sync stops")
 	if err := fs.Parse(args); err != nil {
-		return &exitError{code: 2}
+		return a088WatchConfig{}, &exitError{code: 2}
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "lw sync watch: unexpected argument %q\n", fs.Arg(0))
-		return &exitError{code: 2}
+		return a088WatchConfig{}, &exitError{code: 2}
 	}
 	if *intervalFlag < 5*time.Second {
 		fmt.Fprintln(os.Stderr, "lw sync watch: --interval must be at least 5s")
-		return &exitError{code: 2}
+		return a088WatchConfig{}, &exitError{code: 2}
 	}
 	if *quietFlag < 1*time.Second {
 		fmt.Fprintln(os.Stderr, "lw sync watch: --quiet must be at least 1s")
-		return &exitError{code: 2}
+		return a088WatchConfig{}, &exitError{code: 2}
+	}
+	return a088WatchConfig{
+		vaultPath: *vaultPath,
+		interval:  *intervalFlag,
+		quiet:     *quietFlag,
+		collect:   *collectFlag,
+		noNotify:  *noNotifyFlag,
+	}, nil
+}
+
+func a088NewWatchLoop(cfg a088WatchConfig, root string, o vaultsync.Options, cycle func() error, collectFn func(string) error) *watchLoop {
+	var notifyFn func(title, body string) error
+	if !cfg.noNotify {
+		notifyFn = func(title, body string) error {
+			return syncNotify(title, body)
+		}
+	}
+	return &watchLoop{
+		quiet:     cfg.quiet,
+		maxWait:   30 * time.Second,
+		interval:  cfg.interval,
+		vaultRoot: root,
+		now:       time.Now,
+		dirty: func() (vaultsync.DirtyState, error) {
+			return vaultsync.Dirty(context.Background(), o)
+		},
+		remote: func() (bool, error) {
+			sha, local, _, err := vaultsync.RemoteHead(context.Background(), o)
+			if err != nil {
+				return false, err
+			}
+			return sha != "" && sha != local, nil
+		},
+		cycle:   cycle,
+		collect: collectFn,
+		logf:    watchLogf,
+		notify:  notifyFn,
+	}
+}
+
+func cmdSyncWatch(args []string, vaultDefault string) error {
+	cfg, err := a088ParseWatchFlags(args, vaultDefault)
+	if err != nil {
+		return err
 	}
 
-	root, o, err := syncSetup(*vaultPath, syncModeWrite)
+	root, o, err := syncSetup(cfg.vaultPath, syncModeWrite)
 	if err != nil {
 		return err
 	}
 	o.Interactive = false
+	o.NewestWins = isNewestWinsPath
 
 	releaseLock, err := lockWatch(root)
 	if err != nil {
@@ -448,7 +563,7 @@ func cmdSyncWatch(args []string, vaultDefault string) error {
 	defer signal.Stop(sigCh)
 
 	var collectFn func(today string) error
-	if *collectFlag {
+	if cfg.collect {
 		var ct collectTracker
 		firstCollect := true
 		collectFn = func(today string) error {
@@ -472,25 +587,7 @@ func cmdSyncWatch(args []string, vaultDefault string) error {
 		}
 	}
 
-	w := &watchLoop{
-		quiet:    *quietFlag,
-		maxWait:  30 * time.Second,
-		interval: *intervalFlag,
-		now:      time.Now,
-		dirty: func() (vaultsync.DirtyState, error) {
-			return vaultsync.Dirty(context.Background(), o)
-		},
-		remote: func() (bool, error) {
-			sha, local, _, err := vaultsync.RemoteHead(context.Background(), o)
-			if err != nil {
-				return false, err
-			}
-			return sha != "" && sha != local, nil
-		},
-		cycle:   cycle,
-		collect: collectFn,
-		logf:    watchLogf,
-	}
+	w := a088NewWatchLoop(cfg, root, o, cycle, collectFn)
 
 	// Runs one cycle at start through same error handling (FW3)
 	w.initStartCycle()

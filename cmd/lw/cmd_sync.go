@@ -39,7 +39,7 @@ func syncUsage(w io.Writer) {
        lw sync status [--vault P]               show ahead/behind against the remote, without changing anything
        lw sync init <remote> [--vault P]        put this vault under lw sync and push it to an empty remote
        lw sync clone <remote> <dir>             copy a synced vault from its remote to this PC
-       lw sync watch [--vault P] [--interval D] [--quiet D] [--collect]
+       lw sync watch [--vault P] [--interval D] [--quiet D] [--collect] [--no-notify]
                                                 sync continuously when the tree is dirty or remote moves
        lw sync install --print [--vault P] [--collect]
                                                 print systemd user service or launchd plist
@@ -232,6 +232,15 @@ func syncSetup(vaultPath string, mode syncMode) (root string, o vaultsync.Option
 	}, nil
 }
 
+// a088DivergedError preserves vaultsync.ErrDiverged identity while keeping the
+// user-facing message byte-identical (088 A2).
+type a088DivergedError struct {
+	msg string
+}
+
+func (e *a088DivergedError) Error() string { return e.msg }
+func (e *a088DivergedError) Unwrap() error { return vaultsync.ErrDiverged }
+
 // syncExplicitErr is the error an explicit sync shows for a vaultsync error: a
 // divergence gets the long sentence that names the way out; every other error
 // (the format, the remotes, the repo) already reads as the message.
@@ -248,9 +257,9 @@ func syncExplicitErr(err error, st vaultsync.State) error {
 		return fmt.Errorf("%s holds a different vault (no commit in common with this one); nothing was changed - check [sync] remotes in the config", st.Remote)
 	}
 	if errors.Is(err, vaultsync.ErrDiverged) {
-		return fmt.Errorf("diverged from %s: this PC has %d commit(s) the remote lacks, the remote has %d this PC lacks; "+
-			"nothing was changed — lw sync --take-remote keeps the remote and saves this PC's commits on a backup branch",
-			st.Remote, st.Ahead, st.Behind)
+		return &a088DivergedError{msg: fmt.Sprintf("diverged from %s: this PC has %d commit(s) the remote lacks, the remote has %d this PC lacks; "+
+			"nothing was changed \u2014 lw sync --take-remote keeps the remote and saves this PC's commits on a backup branch",
+			st.Remote, st.Ahead, st.Behind)}
 	}
 	return err
 }
@@ -332,6 +341,7 @@ func syncRun(vaultPath string, takeRemote bool) error {
 	if err != nil {
 		return err
 	}
+	o.NewestWins = isNewestWinsPath
 	tracker := newWaitingNoteTracker(root)
 	ctx, stop := syncContext()
 	defer stop()
@@ -403,6 +413,7 @@ func runSyncCycle(ctx context.Context, root string, o vaultsync.Options, stdout,
 		fmt.Fprintln(stdout, rebasedLine("", st.Rebased, remote))
 		printConflictCopiesKept(stdout, "", st.ConflictCopies)
 	}
+	a088PrintKeptNewest(stdout, "", st.KeptNewest)
 
 	// Only a commit this run made, or one that was already waiting (Ahead), has
 	// anything to push — and a second fetch to pay for.
@@ -432,6 +443,7 @@ func runSyncCycle(ctx context.Context, root string, o vaultsync.Options, stdout,
 				fmt.Fprintln(stdout, rebasedLine("", st2.Rebased, st2.Remote))
 				printConflictCopiesKept(stdout, "", st2.ConflictCopies)
 			}
+			a088PrintKeptNewest(stdout, "", st2.KeptNewest)
 			if syncPreRetryPushHook != nil {
 				hook := syncPreRetryPushHook
 				syncPreRetryPushHook = nil
@@ -611,6 +623,9 @@ func syncStatus(vaultPath string) error {
 		// What the last sync step found waiting; the push that sends it clears
 		// the line (and sync.json's last_error with it).
 		fmt.Printf("unpushed %d\n", rec.Unpushed)
+	}
+	if rec.LastError != "" {
+		fmt.Printf("error    %s\n", rec.LastError)
 	}
 	if line := storageStatusLine(root); line != "" {
 		fmt.Println(line)

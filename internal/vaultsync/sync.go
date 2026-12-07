@@ -142,12 +142,48 @@ func (r *runner) refuseLinks(ctx context.Context) error {
 	return nil
 }
 
-// writeIgnore keeps the managed .gitignore at exactly Ignore.
+const ignoreVersionPrefix = "# lw-ignore-version: "
+
+// ignoreVersionOf returns the highest valid "# lw-ignore-version: N" stamp
+// (N decimal >= 1) found anywhere in content, or 1 when no stamp is present.
+func ignoreVersionOf(content []byte) int {
+	ver := 1
+	for _, line := range strings.Split(string(content), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		rest, ok := strings.CutPrefix(line, ignoreVersionPrefix)
+		if !ok || rest == "" {
+			continue
+		}
+		allDigits := true
+		for i := 0; i < len(rest); i++ {
+			if rest[i] < '0' || rest[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if !allDigits {
+			continue
+		}
+		n, err := strconv.Atoi(rest)
+		if err == nil && n >= 1 && n > ver {
+			ver = n
+		}
+	}
+	return ver
+}
+
+// writeIgnore keeps the managed .gitignore at exactly Ignore, unless the
+// current file carries a version stamp newer than IgnoreVersion (088 A5).
 func (r *runner) writeIgnore() error {
 	path := filepath.Join(r.o.Dir, ".gitignore")
 	cur, err := os.ReadFile(path)
-	if err == nil && string(cur) == Ignore {
-		return nil
+	if err == nil {
+		if ignoreVersionOf(cur) > IgnoreVersion {
+			return nil
+		}
+		if string(cur) == Ignore {
+			return nil
+		}
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vaultsync: read .gitignore: %w", err)
