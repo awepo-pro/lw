@@ -7,7 +7,8 @@ description: >-
   page); a chat export the note links to rides along as its companion into raw/articles/, with a link injected next
   to its URL in the note. Outside sources (PDF, article, paper, URL, HTML text, a finished markdown document, a
   folder of them, recompile raw/…) go through lw-ingest/GUIDE.md (you stage pages; the user reviews and commits). An
-  HTML page kept as it is goes to `lw storage add`. Handles a mixed list in one request, one changeset at a time.
+  HTML page kept as it is goes to `lw storage add`; a folder that holds a web page and its images goes to the
+  lw-ingest-folder skill. Handles a mixed list in one request, one changeset at a time.
   Use when the user says "ingest X", "ingest my notes", "ingest note X", "add this paper/article to my wiki/vault",
   "lw ingest X", "compile X into wiki pages", "recompile raw/…", "my notes have images, ingest them", "store/save
   this html in my vault", "route these into my vault", "which skill/command should ingest this", or "use
@@ -59,7 +60,8 @@ matches:
 
 | # | The input is | Route |
 |---|---|---|
-| 1 | a URL, a PDF, a folder of sources, plain text, or `recompile raw/…` | source |
+| 0 | a **folder that holds an `.html` file**, or an `.html` that uses files beside it (`python3 -I ROUTER/../lw-ingest-folder/scripts/page_folder.py check "<input>"` does not say `SINGLE` or `NOT-PAGE`) | **the `lw-ingest-folder` skill** (`ROUTER/../lw-ingest-folder/SKILL.md`). lw skips the pictures of such a folder without an error, and the text is then refused as a duplicate, so the folder must never go to the source route directly |
+| 1 | a URL, a PDF, a folder of sources (no `.html` in it), plain text, or `recompile raw/…` | source |
 | 2 | an `.html` / `.htm` file | **store**, unless rule 3 applies |
 | 3 | an `.html` file the user explicitly wants **read into the wiki** ("ingest the article in this page") | source, only if its text survives: `LW ingest --dry-run "<file>" --vault V` must report a size close to the page's visible text, not ~1 KB for a large file. A page that draws its content with JavaScript fails this: tell the user, store it instead, and ask for the text as markdown |
 | 4 | an `.md` id from `LW note list --pending`, or a note **inside the vault** (`notes/`, the root, `Clippings/`, any folder) | notes |
@@ -97,6 +99,9 @@ for each route, and why. Otherwise run it, in this order, without waiting for a 
    Step 1. Both ingest routes join an open changeset, so two unrelated ingests would be reviewed as one.
 2. **Store** every store input: follow the notes guide's **Step 2c** for each one (`lw storage add`, the sha256
    check, then the original to `.trash/` with `safe_move.py`). No changeset is involved, so this goes first.
+   **Page folders** that the `lw-ingest-folder` skill only stores go here too; one that it ingests or recompiles ends
+   with an open changeset, so it runs last, alone, after the notes and instead of a source batch in the same request
+   (ask the user to commit before the next one).
 3. **Notes** with all its inputs, companion chats included, in one run (it batches by 10 itself; a companion goes
    in the same batch as the note that links to it): read `ROUTER/lw-notes-ingest/GUIDE.md` and
    follow it from Step 1 (its Step 1 is the check above). It commits and leaves no changeset open. If it stops (a refused commit, a changeset left open),
