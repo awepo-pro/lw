@@ -206,3 +206,7 @@ there only points you to the real page.
 | Collect day notes, read receipts | `lw-bookkeeping` |
 | A weekly / monthly spending review page | `lw-finance-review` |
 | Phone sync, hub, conflicts | `lw-phone-sync` |
+| Review, commit, discard or undo a changeset; history of a page | `lw-review` |
+| Vault health, lint warnings, locks, PC sync, stats | `lw-vault-health` |
+| Save a quick note | `lw-note` |
+| What the wiki learned this week, an HTML copy of the wiki | `lw-digest` |
