@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""view-html: screenshot a local HTML page with the newest Chrome on this machine.
+
+Usage: view-html <file.html> [-o out.png] [-w WIDTH] [-H HEIGHT] [--wait MS] [--timeout S]
+
+  -w/-H     viewport size in CSS px (default 1280x900; use -w 390 for a phone)
+  --wait    virtual time the page gets to run scripts/animations before the shot (default 3000)
+  --timeout wall-clock limit in seconds (default 90); WebGL is software-rendered here, so it is slow
+
+Why it exists: the Chrome extension refuses file://, and a server started in the tool
+shell is invisible to it (separate network namespace). Headless Chrome reads file://
+directly, so none of that is needed. To let the user open the page on another device,
+use the tailscale-preview skill instead.
+
+Prints the measured result (G3): the PNG path, its real pixel size, and the number of
+distinct colours. "BLANK" means one colour only: the page did not draw.
+"""
+import argparse, glob, os, re, subprocess, sys, tempfile
+
+def chromes():
+    cands = glob.glob(os.path.expanduser("~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome"))
+    cands += [p for p in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser")
+              if os.path.exists(p)]
+    out = []
+    for c in cands:
+        try:
+            v = subprocess.run([c, "--version"], capture_output=True, text=True, timeout=10).stdout
+        except Exception:
+            continue
+        m = re.search(r"(\d+)\.(\d+)\.(\d+)\.(\d+)", v)
+        if m:
+            out.append((tuple(map(int, m.groups())), c, v.strip()))
+    return sorted(out, reverse=True)
+
+def main():
+    ap = argparse.ArgumentParser(description="Screenshot a local HTML page with the newest Chrome.")
+    ap.add_argument("file")
+    ap.add_argument("-o", "--out")
+    ap.add_argument("-w", "--width", type=int, default=1280)
+    ap.add_argument("-H", "--height", type=int, default=900)
+    ap.add_argument("--wait", type=int, default=3000)
+    ap.add_argument("--timeout", type=int, default=90)
+    a = ap.parse_args()
+    src = os.path.abspath(a.file)
+    if not os.path.isfile(src):
+        sys.exit(f"view-html: no such file: {src}")
+    found = chromes()
+    if not found:
+        sys.exit("view-html: no Chrome found (looked in ~/.cache/ms-playwright and /usr/bin)")
+    _, chrome, ver = found[0]
+    out = os.path.abspath(a.out or os.path.splitext(src)[0] + f".{a.width}w.png")
+    with tempfile.TemporaryDirectory(prefix="view-html-") as prof:
+        cmd = [chrome, "--headless=new", f"--user-data-dir={prof}", "--no-first-run",
+               "--hide-scrollbars", "--enable-unsafe-swiftshader", "--use-angle=swiftshader",
+               "--allow-file-access-from-files", f"--window-size={a.width},{a.height}",
+               f"--virtual-time-budget={a.wait}", f"--screenshot={out}", "file://" + src]
+        if os.path.exists(out):
+            os.remove(out)
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=a.timeout)
+        except subprocess.TimeoutExpired:
+            sys.exit(f"view-html: FAILED, Chrome ran past {a.timeout}s (heavy WebGL? lower --wait "
+                     f"or raise --timeout)")
+    if not os.path.exists(out):
+        sys.exit(f"view-html: FAILED, no screenshot written (exit {r.returncode}): "
+                 f"{(r.stderr.strip().splitlines() or [''])[-1][:300]}")
+    from PIL import Image
+    im = Image.open(out)
+    colours = im.convert("RGB").getcolors(maxcolors=1 << 20)
+    n = len(colours) if colours is not None else (1 << 20)
+    verdict = "BLANK (one colour: the page did not draw)" if n <= 1 else "ok"
+    print(f"{out}\n  size={im.width}x{im.height}px colours={n} {verdict}\n  chrome={ver}")
+    return 1 if n <= 1 else 0
+
+if __name__ == "__main__":
+    sys.exit(main())
