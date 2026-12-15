@@ -115,7 +115,9 @@ discard it themselves (`lw doctor --discard-changeset`). Do not choose for them.
 
 ## Step 2: pick the notes
 
-Build one list of **absolute note paths**. Everything below works on paths: `lw ingest --prepare <path>…` stores a
+Build one list of **absolute note paths**. **The list is exactly the notes the request names.** Other notes that
+`--pending` shows are not part of it: this route commits without review, so name them in the report and ask; never
+add them yourself (2026-12-14: asked for one note, two more got committed and trashed). Everything below works on paths: `lw ingest --prepare <path>…` stores a
 note under `raw/notes/` and clears it from `--pending` exactly like `--note <id>` does, while `--note` rejects a path.
 
 - **The user gave paths** (`ingest /home/…/notes/footprint FTP.md, /home/…/notes/footprint nfs.md, …`): split on commas
