@@ -26,6 +26,7 @@ No tag means `#daily`. Anything that is not a daily need **must** carry its tag.
 | | `#transport` | Bus, taxi, fuel, parking |
 | | `#bill` | Phone, internet, utilities, subscriptions you need |
 | | `#health` | Doctor, medicine, dental |
+| | `#personal` | Clothes, shoes, skincare, haircut, toiletries for yourself (a gift is `#social`) |
 | | `家用` | Family money. A month line, never a day item |
 | **Growth & wants** (3,000) | `#course` | Courses, books, certifications, learning tools |
 | | `#explore` | Trying something new: workshops, side-project costs |
