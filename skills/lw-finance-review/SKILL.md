@@ -79,6 +79,10 @@ For "this week" get the ISO week with `date +%G-W%V`; for "last week" use `date 
 The script prints the period's numbers and `wrote <path>`. The page holds every month in the ledger and can switch
 between month and week views itself; the argument only chooses what it opens on and the file name.
 
+Pass `--out FILE` to write the HTML to `FILE` (creating parent directories as needed) instead of
+`V/ledger/reviews/<period>.html`, leaving the vault untouched. `--out` cannot be combined with `--json-only` or
+`--init-plan`.
+
 If it prints `build_review: ...` and exits 1, nothing was written. Report the message as is.
 
 ## Step 4: open it

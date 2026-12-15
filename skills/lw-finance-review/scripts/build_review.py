@@ -519,10 +519,15 @@ def main():
     ap.add_argument("--today", help="YYYY-MM-DD (default: today)")
     ap.add_argument("--init-plan", action="store_true", help="write ledger/plan.json from the default plan")
     ap.add_argument("--json-only", metavar="FILE", help="write the data as JSON and stop")
+    ap.add_argument("--out", metavar="FILE", help="write the page to FILE instead of <vault>/ledger/reviews/<period>.html")
     ap.add_argument("--no-verify", action="store_true", help="skip the lw cross-check (template work only)")
     a = ap.parse_args()
     vault = Path(a.vault).resolve()
     try:
+        if a.out is not None and a.init_plan:
+            raise BuildError("Cannot use --out with --init-plan.")
+        if a.out is not None and a.json_only is not None:
+            raise BuildError("Cannot use --out with --json-only.")
         if a.init_plan:
             dest = vault / "ledger" / "plan.json"
             if dest.exists():
@@ -552,7 +557,7 @@ def main():
         if tpl.count(PLACEHOLDER) != 1:
             raise BuildError(f"{TEMPLATE} must contain {PLACEHOLDER} exactly once.")
         html = tpl.replace(PLACEHOLDER, blob.replace("</", "<\\/"))
-        out = vault / "ledger" / "reviews" / f"{fval}.html"
+        out = Path(a.out).resolve() if a.out is not None else vault / "ledger" / "reviews" / f"{fval}.html"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(html, encoding="utf-8")
         print(summary(data))
