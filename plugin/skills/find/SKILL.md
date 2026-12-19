@@ -78,6 +78,7 @@ Every `lw` command uses that vault by default; pass `--vault <path>` to search a
 | A **cited answer** to a real question | wiki + raw | follow `ask/GUIDE.md` |
 | The **original text** of an article / paper / transcript | `raw/{articles,papers,transcripts,notes}/*.md` | `raw.list`, `raw.get`, rg (Recipe B) |
 | Something the user **wrote by hand** in Obsidian | `notes/*.md` | `lw note list`, rg (Recipe C) |
+| **CCTV jobs** and shop/site notes | `notes/cctv/` | hand off to the **lw:cctv** skill |
 | **Whether X was already ingested** | `raw/` + `index.md` | Recipe B, then Recipe A |
 | A **day's** notes or expenses | `YYYY-MM-DD.md` at the vault root (not collected yet), `ledger/YYYY/MM/YYYY-MM-DD.md` (collected) | Recipe D |
 | **Money**: spending, a purchase, a category, the budget | `bookkeeping.md`, `ledger/plan.json` | `lw ledger sum/report`, rg (Recipe D) |
@@ -215,4 +216,5 @@ there only points you to the real page.
 | Review, commit, discard or undo a changeset; history of a page | `lw:review` |
 | Vault health, lint warnings, locks, PC sync, stats | `lw:vault-health` |
 | Save a quick note | `lw:note` |
+| Log, search or update CCTV jobs and site notes | `lw:cctv` |
 | What the wiki learned this week, an HTML copy of the wiki | `lw:digest` |
