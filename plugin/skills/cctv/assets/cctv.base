@@ -1,0 +1,79 @@
+filters:
+  and:
+    - file.inFolder("notes/cctv/jobs")
+
+views:
+  - type: table
+    name: "All jobs"
+    order:
+      - file.name
+      - date
+      - site
+      - client
+      - kind
+      - amount
+      - status
+    sort:
+      - property: date
+        direction: DESC
+      - property: file.name
+        direction: DESC
+
+  - type: table
+    name: "Unpaid"
+    filters:
+      or:
+        - 'status == "pending"'
+        - 'status == "partial"'
+    order:
+      - file.name
+      - date
+      - site
+      - client
+      - kind
+      - amount
+      - status
+    sort:
+      - property: date
+        direction: DESC
+      - property: file.name
+        direction: DESC
+
+  - type: table
+    name: "By site"
+    groupBy:
+      property: site
+      direction: ASC
+    order:
+      - file.name
+      - date
+      - site
+      - client
+      - kind
+      - amount
+      - status
+    sort:
+      - property: date
+        direction: DESC
+      - property: file.name
+        direction: DESC
+
+  - type: table
+    name: "Needs checking"
+    filters:
+      and:
+        - "!check.isEmpty()"
+    order:
+      - file.name
+      - date
+      - site
+      - client
+      - kind
+      - amount
+      - status
+      - check
+    sort:
+      - property: date
+        direction: DESC
+      - property: file.name
+        direction: DESC
