@@ -159,7 +159,8 @@ When a month contains converted foreign currency items, an extra line appears im
 ## The review page
 
 `lw ledger report` prints one month as text. For a page that shows where the money went, use the
-`lw-finance-review` agent skill (in `skills/`, installed by `sh skills/install.sh`). Ask your agent
+`/lw:finance-review` skill of the `lw` plugin (in a clone of the lw repo, run
+`claude plugin marketplace add ./` and `claude plugin install lw@lw`). Ask your agent
 "review my spending" or "weekly review". lw does not build this page itself and no model adds the numbers: the
 skill runs a script.
 
@@ -185,7 +186,7 @@ The page differs from `lw ledger report` in two ways:
   line counts it.
 - Budgets come from `ledger/plan.json`, one for each bucket. The `budget =` line in `bookkeeping.md` is not used.
 
-The rules for writing expenses so that the page stays correct are in `skills/lw-finance-review/RULES.md`.
+The rules for writing expenses so that the page stays correct are in `plugin/skills/finance-review/RULES.md`.
 
 ## Where things end up
 

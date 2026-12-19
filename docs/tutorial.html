@@ -603,7 +603,7 @@ them for the whole prefix. ^[raw/articles/kv-cache-explained.md] …</code></pre
   <h3>Keyless ask with your own agent</h3>
   <p>If you don't have an API key configured (or hit provider rate limits), lw doesn't block you. It prints an agent fallback hint:</p>
 <pre><code>hint: no LLM API key is configured. An agent with its own model can still answer from this vault: lw query --prepare "&lt;your question&gt;"</code></pre>
-  <p>Run <code>lw query --prepare "&lt;question&gt;"</code>. It prints an ask brief with the question, vault orientation, and rules. Your external agent (or the <code>lw-ask</code> skill) then runs read-only tools via <code>lw tool --ask &lt;name&gt; '&lt;json&gt;'</code> (such as <code>wiki.search</code>, <code>wiki.get</code>, <code>raw.get</code>) and synthesizes the answer with its own model—calling no provider from lw and needing no API key (see <a href="#agent-ask">lesson 12</a>).</p>
+  <p>Run <code>lw query --prepare "&lt;question&gt;"</code>. It prints an ask brief with the question, vault orientation, and rules. Your external agent (or the <code>/lw:ask</code> skill) then runs read-only tools via <code>lw tool --ask &lt;name&gt; '&lt;json&gt;'</code> (such as <code>wiki.search</code>, <code>wiki.get</code>, <code>raw.get</code>) and synthesizes the answer with its own model—calling no provider from lw and needing no API key (see <a href="#agent-ask">lesson 12</a>).</p>
 
   <h3 id="search-show">Find a page without a model</h3>
   <p>When you only want to locate or inspect a page without running an LLM, use <code>lw search</code> and <code>lw show</code>:</p>
@@ -1025,7 +1025,7 @@ lw session show --plain          <span class="c"># what the agent read and stage
 lw doctor --discard-changeset    <span class="c"># or throw the whole thing away</span></code></pre>
 
   <h3>Telling your agent to do it</h3>
-  <p>You don't have to dictate the steps. Say <em>"ingest ~/Downloads/paper.pdf into my lw vault"</em>. With the <code>lw-ingest</code> skill installed (e.g. <code>~/.claude/skills/lw-ingest/SKILL.md</code>), Claude Code, Codex, or Antigravity runs prepare, reads every chunk, stages pages, closes, and tells you the changeset id to review. Without the skill, point the agent at <code>lw ingest --prepare</code>; the brief it prints is self-contained. If the agent's context gets compacted mid-ingest, <code>lw tool --brief</code> prints the brief again.</p>
+  <p>You don't have to dictate the steps. Say <em>"ingest ~/Downloads/paper.pdf into my lw vault"</em>. With the <code>lw:ingest</code> skill installed (part of the <code>lw</code> plugin in the lw repo), your agent runs prepare, reads every chunk, stages pages, closes, and tells you the changeset id to review. Without the skill, point the agent at <code>lw ingest --prepare</code>; the brief it prints is self-contained. If the agent's context gets compacted mid-ingest, <code>lw tool --brief</code> prints the brief again.</p>
 
   <p>The same skill passes extra wording you give it ("only chapter 3, tag it cuda") to <code>--instruction</code>, and for "ingest my waiting notes" it runs <code>lw note list --pending</code> and then <code>--note &lt;id&gt;</code> for each one. Update the skill file when you update lw (<code>--note</code> needs v2.58.0, <code>--instruction</code> v2.60.0, <code>--pending</code> v2.61.0).</p>
 
@@ -1095,9 +1095,9 @@ no results for "kv"</code></pre>
 <pre><code>note: this answer read unreviewed content from cs-857cb0bbcd3427ae (19 ops, open 3d) — lw tui → Review to keep it</code></pre>
   <p>The brief instructs the agent to include this line verbatim at the end of its answer, ensuring you always know when an answer draws from uncommitted work.</p>
 
-  <h3>MCP and the <code>lw-ask</code> skill</h3>
+  <h3>MCP and the <code>lw:ask</code> skill</h3>
   <p>If you connect your agent via MCP, configure <code>lw mcp --ask</code>. It serves the 8 ask tools over stdio and includes the ask instructions automatically.</p>
-  <p>With the <code>lw-ask</code> skill installed in your agent (e.g. <code>~/.claude/skills/lw-ask/SKILL.md</code> or <code>~/.gemini/config/skills/lw-ask/SKILL.md</code>), simply say <em>"ask my vault: What is the KV cache?"</em>. The agent will prepare the brief, call the tools, and return a cited answer.</p>
+  <p>With the <code>lw</code> plugin installed (or <code>plugin/skills/ask</code> linked into your agent's skills folder), simply say <em>"ask my vault: What is the KV cache?"</em>. The agent will prepare the brief, call the tools, and return a cited answer.</p>
 
   <details class="quiz"><summary>Check: does `lw query --prepare` open a changeset or lock the vault?</summary>
     <p>No. Asking with an agent is completely read-only. No changeset is opened, no <code>.llmwiki/tmp/tool.lock</code> is held, and other processes can continue working in the vault concurrently.</p></details>
@@ -1197,7 +1197,7 @@ phone  approved  2026-11-04T07:42:16Z  100.101.244.8  0.0.0  -</code></pre>
   <h3>Alternative: phone notes through Syncthing</h3>
   <p>On the phone you just use Obsidian: jot a note, log an expense, paste a photo. The phone runs <strong>Syncthing and Obsidian only: no git, no lw, no agent.</strong> It never talks to the remote. Syncthing carries your files between the phone and <em>one</em> PC, the bridge, and an agent there tidies them and runs <code>lw sync</code>:</p>
 <pre><code>phone (Obsidian)  --Syncthing-->  bridge PC vault  --lw sync-->  remote  -->  your other PCs
-  root, notes/, ledger/             lw-notes-sync skill</code></pre>
+  root, notes/, ledger/             lw:notes-sync skill</code></pre>
   <div class="callout">
     <strong>Why not git on the phone too?</strong>
     A second path to the remote means two writers that can diverge, and the phone has no lw to rebase, refuse a conflict, or import receipts. One bridge keeps a single writer per device: Syncthing for the phone, <code>lw sync</code> for PCs. The price: the bridge PC has to be on for phone notes to reach the remote.
@@ -1229,10 +1229,10 @@ phone  approved  2026-11-04T07:42:16Z  100.101.244.8  0.0.0  -</code></pre>
       First match wins. lw's own root files stay on the PCs; <code>notes/</code>, <code>ledger/</code>, and notes and images at the <strong>vault root</strong> travel (Obsidian creates a note in whatever folder you are in, often the root, and pastes its images beside it); everything else (<code>wiki/</code>, <code>raw/</code>, each device's own <code>.obsidian/</code>) stays put. A note in some other phone folder, like <code>ideas/</code>, does not sync.</li>
     <li>Share the vault folder; on the phone, point it at an empty folder and open that folder in Obsidian as a vault.</li>
     <li>In Obsidian, on the phone <em>and</em> on every PC: Settings → Files &amp; links → <em>Default location for new attachments</em> → <strong>Same folder as current file</strong>. Then an image always sits beside its note and can move with it.</li>
-    <li>Install the agent skills on each PC from the lw repo: <code>git pull &amp;&amp; sh skills/install.sh</code>.</li>
+    <li>Install the agent skills on each PC, once, from your clone of the lw repo: <code>claude plugin marketplace add ./ &amp;&amp; claude plugin install lw@lw</code>. After that, <code>git pull</code> updates them.</li>
   </ol>
 
-  <p><strong>Every day.</strong> Write on the phone, drafts included; nothing is compiled. On the bridge PC, tell your agent <em>sync my notes</em>. The <code>lw-notes-sync</code> skill puts what Obsidian scattered where lw expects it, then syncs:</p>
+  <p><strong>Every day.</strong> Write on the phone, drafts included; nothing is compiled. On the bridge PC, tell your agent <em>sync my notes</em>. The <code>/lw:notes-sync</code> skill puts what Obsidian scattered where lw expects it, then syncs:</p>
   <ul>
     <li>a note at the vault root → <code>notes/</code>, with the images it embeds (even if an earlier auto-sync already committed it at the root);</li>
     <li>a receipt photo pasted beside a ledger day file → <code>ledger/receipts/YYYY/MM/</code>, then <code>lw ledger check</code> and <code>lw ledger import</code> (receipts travel through lw storage, not git);</li>
