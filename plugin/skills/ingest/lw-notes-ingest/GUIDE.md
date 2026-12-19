@@ -237,7 +237,7 @@ python3 -I SKILL_DIR/notes_preflight.py V "V/notes/<note 1>.md" "V/notes/<note 2
 | `FIX  title: <file name>` | lw would name the raw file and its assets after a section heading | add that `title:` line yourself (below), without asking, then rerun the preflight |
 | `ASK  title will be … never closed` | the note opens a `---` frontmatter it never closes, so lw ignores any `title:` in it | report it; skip the note |
 | `ASK  stub: N words` | a near-empty note (`Testing`, `dlsite`) | skip it unless the user named it; a stub makes no wiki page worth reviewing |
-| `ASK  … not on this PC` | the image is still on the device that pasted it | skip the note until it syncs (`lw sync`, or the `lw:notes-sync` skill on that device) |
+| `ASK  … not on this PC` | the image is still on the device that pasted it | skip the note until it syncs (`lw sync`, or the `lw:sync` skill on that device) |
 | `ASK  … .heic` (etc.) | lw does not copy that format | ask: the user converts it to PNG/JPG in place, or accepts losing that image |
 | `ASK  … several folders` / `copies` / path embed / non-image | moving would break another note, or lw cannot resolve it | report it; skip the note |
 
@@ -423,7 +423,7 @@ user confirms it with a manual `lw sync`; mention that if this run moved more th
 ## Step 8: write the revision summary
 
 Fill the template `SKILL_DIR/summary-template.html` into **one** file per run, outside the vault (a new file inside
-it would be synced, and `lw:notes-sync` flags unknown files):
+it would be synced, and `lw:sync` flags unknown files):
 
 ```bash
 mkdir -p "$HOME/lw-revision"

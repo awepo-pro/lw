@@ -1,22 +1,30 @@
 ---
-name: search
+name: find
 description: >-
-  Find information anywhere in the user's lw (llmwiki) vault: compiled wiki pages, raw sources, hand-written
-  Obsidian notes in notes/, day notes, the bookkeeping ledger and budget plan, stored files, and what changed when.
-  Use when the user (or your own task) needs to look something up in the vault and you do not know where it lives:
-  "find X in my vault", "do I have notes on X", "where did I write about X", "what do I know about X", "did I
-  already ingest X", "what did I spend on X", "which pages changed this week", "search everything for X". It is a
-  read-only map: which folder holds what, which command searches it, and how much to trust each hit. For a
-  synthesized, cited answer from the wiki hand off to lw:ask; for a spending review hand off to lw:finance-review.
-  Works in any agent with a shell (Claude Code, Codex, Antigravity).
+  Find information in the user's lw (llmwiki) vault, and answer questions from it with citations. Use when the
+  user says "find X in my vault", "do I have notes on X", "where did I write about X", "what do I know about X",
+  "what does my vault/notes say about …", "ask my wiki/vault …", "search my lw notes for …", "lw query …", "did
+  I already ingest X", "what did I spend on X", "which pages changed this week", "search everything for X", or
+  when lw query fails with a provider error. Read only. It maps every store (wiki pages, raw sources,
+  hand-written notes, day notes, ledger and budget plan, stored files, history), says how much to trust each
+  hit, and holds the guide for writing a cited answer with your own model (lw calls no model and needs no API
+  key). For a spending review use lw:finance-review. Works in any agent with a shell (Claude Code, Codex,
+  Antigravity).
 ---
 
-# lw:search: find anything in an lw vault
+# lw:find: find anything in an lw vault, and answer from it
 
 An lw vault is several stores under one folder, and **no single command searches all of them**. `lw search` only
 sees committed wiki pages: it will not find a topic the user has only written about in `notes/`, or a purchase in
 the ledger. This skill tells you where each kind of information lives, which read-only command reaches it, and how
 much each hit can be trusted.
+
+**Stay in this file** for anything that asks where something is or whether it exists: "find …", "search …",
+"where did I write …", "do I have notes on …", "did I ingest …", "what did I spend on …". Do **not** open
+`ask/GUIDE.md` for these: it does not search `notes/`.
+
+Read `ask/GUIDE.md` only for a **question that wants an explanation** ("what does my vault say about …", "ask my
+wiki: what is …", or `lw query` failed).
 
 ## Rules you must not break
 
@@ -67,7 +75,7 @@ Every `lw` command uses that vault by default; pass `--vault <path>` to search a
 | You are looking for | It lives in | Search it with |
 |---|---|---|
 | What the user **knows** about a topic (curated) | `wiki/{concepts,entities,comparisons,queries,summaries}/` | `lw search`, `lw show` (Recipe A) |
-| A **cited answer** to a real question | wiki + raw | hand off to the **lw:ask** skill |
+| A **cited answer** to a real question | wiki + raw | follow `ask/GUIDE.md` |
 | The **original text** of an article / paper / transcript | `raw/{articles,papers,transcripts,notes}/*.md` | `raw.list`, `raw.get`, rg (Recipe B) |
 | Something the user **wrote by hand** in Obsidian | `notes/*.md` | `lw note list`, rg (Recipe C) |
 | **Whether X was already ingested** | `raw/` + `index.md` | Recipe B, then Recipe A |
@@ -200,12 +208,10 @@ there only points you to the real page.
 
 | The user wants to | Skill |
 |---|---|
-| A synthesized answer with citations | `lw:ask` |
 | Add a source, ingest hand notes with images, or store an HTML page | `lw:ingest` |
-| Tidy and push Obsidian notes | `lw:notes-sync` |
+| Sync: hand-written notes, PCs, phone | `lw:sync` |
 | Collect day notes, read receipts | `lw:bookkeeping` |
 | A weekly / monthly spending review page | `lw:finance-review` |
-| Phone sync, hub, conflicts | `lw:phone-sync` |
 | Review, commit, discard or undo a changeset; history of a page | `lw:review` |
 | Vault health, lint warnings, locks, PC sync, stats | `lw:vault-health` |
 | Save a quick note | `lw:note` |

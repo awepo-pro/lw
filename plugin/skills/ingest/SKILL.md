@@ -50,8 +50,8 @@ Split the request into inputs as the notes guide's Step 2 does (commas and new l
 ("only chapter 3", "tag it cuda") with the input it is about.
 
 Not an ingest at all, so hand it to its own skill and leave it out of the plan: a question about the vault
-(`lw:ask`), finding something (`lw:search`), receipts or day notes about money (`lw:bookkeeping`), syncing
-unfinished notes without ingesting them (`lw:notes-sync`).
+or finding something in it (`lw:find`), receipts or day notes about money (`lw:bookkeeping`), syncing
+unfinished notes without ingesting them (`lw:sync`).
 
 ## Step 2: route each input
 

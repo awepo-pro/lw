@@ -1,15 +1,6 @@
----
-name: notes-sync
-description: >-
-  Tidy and sync notes and bookkeeping the user wrote directly in Obsidian inside their lw (llmwiki) vault, on the phone
-  or on a PC: move notes Obsidian left at the vault root into notes/, put pasted images beside the note that embeds them
-  and receipt photos into ledger/receipts/, refuse to push hand edits under wiki/ or raw/, then `lw sync` to the remote.
-  This is NOT ingest: the notes may be unfinished. Use when the user says "sync my notes", "handle my notes", "I wrote
-  notes in Obsidian / on my phone", "push my vault notes", or "I pasted images in Obsidian". Works in any agent with a
-  shell (Claude Code, Codex, Antigravity).
----
+> Part of the **lw:sync** skill (`../SKILL.md` decides when this guide applies). Route: notes written by hand in Obsidian, tidied and pushed.
 
-# lw:notes-sync: put hand-written notes on the remote vault, without ingesting them
+# Put hand-written notes on the remote vault, without ingesting them
 
 The user writes notes and bookkeeping directly in Obsidian (on the phone, or on a PC), not through `lw`. Obsidian puts
 a new note wherever the user is, often the **vault root**, and with the recommended attachment setting
@@ -17,7 +8,7 @@ a new note wherever the user is, often the **vault root**, and with the recommen
 receipts in `ledger/receipts/`.
 
 With `lw hub`, the phone's notes reach the remote directly; no bridge PC has to carry them. They arrive on every PC
-where Obsidian left them (often the vault root), so this skill is still how a PC tidies them into `notes/`, whichever
+where Obsidian left them (often the vault root), so this guide is still how a PC tidies them into `notes/`, whichever
 device wrote them, before `lw sync`.
 
 Your job: move what Obsidian scattered to where lw expects it, make sure nothing that

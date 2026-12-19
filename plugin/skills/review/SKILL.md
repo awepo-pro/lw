@@ -7,7 +7,7 @@ description: >-
   000037", "what changed this week", "what did the agent do", "history of page X", "show the session/transcript of
   that ingest", or "why did the agent write this". Covers lw status, lw diff, lw commit, lw doctor
   --discard-changeset, lw log, lw revert, lw session and lw trace. It does not stage new pages (that is
-  lw:ingest) and does not search content (lw:search). Works in any agent with a shell (Claude Code, Codex,
+  lw:ingest) and does not search content (lw:find). Works in any agent with a shell (Claude Code, Codex,
   Antigravity).
 ---
 
@@ -179,8 +179,7 @@ in `lw session show` for the op on that path and its `rationale`.
 | The user wants | Skill |
 |---|---|
 | put a source or their notes into the vault | lw:ingest |
-| find something in the vault | lw:search |
-| a cited answer from the wiki | lw:ask |
+| find something in the vault, or a cited answer from the wiki | lw:find |
 | what the wiki learned this week, an HTML copy of the wiki | lw:digest |
 | vault health, lint warnings, locks, PC sync | lw:vault-health |
-| phone sync and the hub | lw:phone-sync |
+| sync: PCs, phone, hand-written notes | lw:sync |
