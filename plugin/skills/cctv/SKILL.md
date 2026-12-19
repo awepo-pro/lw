@@ -155,5 +155,5 @@ Replace the example entries in `names.json` with the user's confirmed sites and 
 | log, search, update CCTV jobs or site notes | lw:cctv |
 | personal expenses (`bookkeeping.md`) | lw:bookkeeping |
 | quick general inbox note (`notes/`) | lw:note |
-| search across the whole vault | lw:search |
-| tidy and sync hand-written Obsidian notes | lw:notes-sync |
+| search across the whole vault | lw:find |
+| tidy and sync hand-written Obsidian notes | lw:sync |
