@@ -65,7 +65,7 @@ EOF
 python3 "$SKILL/scripts/jobs.py" check --dir "$D"
 ```
 
-Useful flags: `--end YYYY-MM-DD`, `--time "09:00-11:00"`, `--no-site`, `--kind project`, `--status pending|partial|paid|cancelled`.
+Useful flags: `--end YYYY-MM-DD`, `--time "09:00-11:00"`, `--no-site`, `--kind project`, `--status pending|partial|paid|cancelled`, `--paid-on YYYY-MM-DD`.
 `jobs.py new` prints the new vault-relative path (`jobs/2026/2026-03-05-harbour-mall-acme.md`) and never overwrites.
 It scans the body before writing and refuses (exit 2) if any line looks like it holds a password.
 
@@ -106,7 +106,7 @@ was done. Report totals verbatim from the script's footer line.
 1. Find the exact file with `jobs.py list` first; if more than one job matches, confirm with the user.
 2. Edit the front matter field(s) in place (do not reorder or drop other keys or body lines).
    - Marking a job `paid` **requires** setting `paid_on: YYYY-MM-DD` (ask for the date if not given; use today if the
-     user says "paid today").
+     user says "paid today"). Imported paid jobs (those with `notion` set) may have no payment date.
    - Marking `partial` or updating `amount` changes only those fields.
    - If `date`, `site`, or `client` changes, rename the note (and year folder if needed) and its media to the new stem
      and update the embeds, then run `check`.

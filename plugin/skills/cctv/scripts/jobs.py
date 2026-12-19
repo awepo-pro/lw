@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import errno
 import hashlib
 import json
+import os
 import re
 import sys
+import tempfile
 import unicodedata
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -18,6 +21,19 @@ from typing import Any
 VALID_KINDS = frozenset({"service-call", "project"})
 VALID_STATUSES = frozenset({"pending", "partial", "paid", "cancelled"})
 UNPAID_STATUSES = frozenset({"pending", "partial"})
+MAX_AMOUNT = Decimal("999999999.99")
+_HARDLINK_UNSUPPORTED_ERRNOS = frozenset(
+    e
+    for e in (
+        getattr(errno, "EPERM", None),
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "ENOTSUP", None),
+        getattr(errno, "ENOSYS", None),
+        getattr(errno, "EXDEV", None),
+        getattr(errno, "EMLINK", None),
+    )
+    if e is not None
+)
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_RE = re.compile(r"^(\d{2}):(\d{2})(?:-(\d{2}):(\d{2}))?$")
@@ -34,10 +50,11 @@ SAFE_REF_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 PASSWORD_KW_RE = re.compile(
-    r"(?:(?<![A-Za-z0-9_])(?:(?:old|new)[\s_]+(?:password|passwd|pwd|pw|pass)|password|passwd|pwd|pw|passcode|pass|(?:master|installer|user|alarm|access|door|security|duress)\s+code|login|pin(?:\u78bc|\u7801)?)(?![A-Za-z0-9_])|\u5bc6\u78bc|\u5bc6\u7801)",
+    r"(?:(?<![A-Za-z0-9_])(?:(?:old|new)[\s_]+(?:password|passwd|pwd|pw|pass)|password|passwd|pwd|pw|passcode|pass|(?:master|installer|user|alarm|access|door|security|duress)\s+code|login|pin\s+no\.|pin(?:\s+(?:code|no)|\u78bc|\u7801)?)(?![A-Za-z0-9_])|\u5bc6\u78bc|\u5bc6\u7801)",
     re.IGNORECASE,
 )
-DELIM_VALUE_RE = re.compile(r"^\s*[:\uff1a=]\s*(.*)$")
+DELIM_VALUE_RE = re.compile(r"^(?:\s*[:\uff1a=]\s*|\s+[-\u2013\u2014]\s+)(.*)$")
+IS_WAS_VALUE_RE = re.compile(r"^\s+(?:is|was)\s+(.*)$", re.IGNORECASE)
 ASCII_ADJ_VALUE_RE = re.compile(r"^(?:\s+[-\u2013\u2014]\s+|\s+(?:is\s+)?)(\S+)", re.IGNORECASE)
 CJK_SPACE_RE = re.compile(r"^[ \t]+(.+)$")
 CJK_COPULA_RE = re.compile(r"^\s*[\u662f\u4fc2\u4e3a\u70ba\u53eb]\s*(.+)$")
@@ -50,6 +67,49 @@ CRED_PAIR_RE = re.compile(
 )
 USER_PREFIX_RE = re.compile(r"(?<![A-Za-z0-9_])user(?:name)?\s+([A-Za-z0-9._@+-]+)\s+$", re.IGNORECASE)
 _USER_STOPWORDS = frozenset({"and", "or", "the", "a", "an", "to", "for", "of", "with", "no", "not"})
+_NON_SECRET_WORDS = frozenset(
+    {
+        "changed",
+        "removed",
+        "reset",
+        "unknown",
+        "forgotten",
+        "forgot",
+        "none",
+        "not",
+        "missing",
+        "lost",
+        "same",
+        "unchanged",
+        "updated",
+        "wrong",
+        "expired",
+        "needed",
+        "required",
+        "default",
+        "with",
+        "from",
+        "asked",
+        "will",
+        "only",
+        "please",
+        "client",
+        "manager",
+        "customer",
+        "they",
+        "there",
+        "this",
+        "that",
+        "then",
+        "when",
+        "kept",
+        "stored",
+        "saved",
+        "still",
+        "must",
+        "should",
+    }
+)
 _TRAILING_PUNCT = frozenset(".,;:!?)]}>\"'`")
 _LEADING_WRAP = frozenset("([{\"'`")
 _CJK_PUNCT = frozenset("\uff0c\u3002\uff1b\uff1a\uff01\uff1f\uff09\u3011\u3001\u300d\u300f\u201d\u2019")
@@ -109,7 +169,7 @@ class NameRegistry:
         if not path.is_file():
             raise FileNotFoundError(f"missing {path.name}")
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ValueError(f"invalid names.json: {exc}") from exc
         if not isinstance(raw, dict):
@@ -258,7 +318,7 @@ def is_valid_time(value: Any) -> bool:
 def parse_amount(value: Any) -> Decimal | None:
     if value is None:
         return None
-    if isinstance(value, bool):
+    if isinstance(value, (bool, list, dict)):
         raise ValueError("amount must be a number")
     text = str(value).strip()
     if not text:
@@ -271,6 +331,13 @@ def parse_amount(value: Any) -> Decimal | None:
         raise ValueError(f"non-finite amount {value!r}")
     if dec < 0:
         raise ValueError(f"negative amount {value!r}")
+    if dec > MAX_AMOUNT:
+        raise ValueError(f"amount {value!r} exceeds maximum {MAX_AMOUNT}")
+    exp = dec.as_tuple().exponent
+    if isinstance(exp, int) and exp < -2:
+        raise ValueError(f"amount {value!r} has more than 2 decimal places")
+    if dec == 0:
+        return Decimal("0")
     return dec
 
 
@@ -278,26 +345,36 @@ def _strip_inline_comment(raw: str) -> str:
     in_single = False
     in_double = False
     escaped = False
-    for idx, ch in enumerate(raw):
+    idx = 0
+    n = len(raw)
+    while idx < n:
+        ch = raw[idx]
         if escaped:
             escaped = False
+            idx += 1
             continue
         if in_double:
             if ch == "\\":
                 escaped = True
             elif ch == '"':
                 in_double = False
+            idx += 1
             continue
         if in_single:
             if ch == "'":
+                if idx + 1 < n and raw[idx + 1] == "'":
+                    idx += 2
+                    continue
                 in_single = False
+            idx += 1
             continue
-        if ch == '"':
+        if ch == '"' and (idx == 0 or raw[idx - 1] in (" ", "\t", "[", ",")):
             in_double = True
-        elif ch == "'":
+        elif ch == "'" and (idx == 0 or raw[idx - 1] in (" ", "\t", "[", ",")):
             in_single = True
         elif ch == "#" and (idx == 0 or raw[idx - 1].isspace()):
             return raw[:idx].rstrip()
+        idx += 1
     return raw.rstrip()
 
 
@@ -354,10 +431,14 @@ def _parse_flow_list(raw: str, line: int) -> list[str]:
     in_single = False
     in_double = False
     escaped = False
-    for ch in inner:
+    idx = 0
+    n = len(inner)
+    while idx < n:
+        ch = inner[idx]
         if escaped:
             buf.append(ch)
             escaped = False
+            idx += 1
             continue
         if in_double:
             buf.append(ch)
@@ -365,16 +446,23 @@ def _parse_flow_list(raw: str, line: int) -> list[str]:
                 escaped = True
             elif ch == '"':
                 in_double = False
+            idx += 1
             continue
         if in_single:
             buf.append(ch)
             if ch == "'":
+                if idx + 1 < n and inner[idx + 1] == "'":
+                    buf.append("'")
+                    idx += 2
+                    continue
                 in_single = False
+            idx += 1
             continue
-        if ch == '"':
+        at_item_start = not "".join(buf).strip()
+        if ch == '"' and at_item_start:
             in_double = True
             buf.append(ch)
-        elif ch == "'":
+        elif ch == "'" and at_item_start:
             in_single = True
             buf.append(ch)
         elif ch == ",":
@@ -386,6 +474,7 @@ def _parse_flow_list(raw: str, line: int) -> list[str]:
             items.append("" if parsed is None else parsed)
         else:
             buf.append(ch)
+        idx += 1
 
     if in_single or in_double:
         raise FrontMatterError("unclosed quote in flow list", line=line)
@@ -399,6 +488,8 @@ def _parse_flow_list(raw: str, line: int) -> list[str]:
 
 def parse_front_matter(text: str) -> ParsedFrontMatter:
     """Tolerantly parse YAML front matter from a markdown note."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     raw_lines = normalized.split("\n")
     if not raw_lines or raw_lines[0].strip() != "---":
@@ -425,7 +516,7 @@ def parse_front_matter(text: str) -> ParsedFrontMatter:
         if not stripped or stripped.startswith("#"):
             continue
 
-        if stripped == "-" or stripped.startswith("- "):
+        if stripped == "-" or stripped.startswith(("- ", "-\t")):
             if current_list_key is None:
                 raise FrontMatterError("unexpected list item without a preceding key", line=lineno)
             item_raw = stripped[1:].strip()
@@ -529,7 +620,7 @@ def _render_job_markdown(fields: dict[str, Any], body: str) -> str:
 def _load_job_record(path: Path, base_dir: Path) -> JobRecord:
     rel_path = path.relative_to(base_dir).as_posix()
     try:
-        raw_text = path.read_text(encoding="utf-8")
+        raw_text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         raise ValueError(f"cannot read UTF-8: {exc}") from exc
 
@@ -552,7 +643,7 @@ def _load_job_record(path: Path, base_dir: Path) -> JobRecord:
         raise ValueError(f"invalid time {time_val!r}")
 
     kind_val = data.get("kind")
-    if kind_val not in VALID_KINDS:
+    if not isinstance(kind_val, str) or kind_val not in VALID_KINDS:
         raise ValueError(f"invalid kind {kind_val!r}")
 
     amount_val = parse_amount(data.get("amount"))
@@ -562,7 +653,7 @@ def _load_job_record(path: Path, base_dir: Path) -> JobRecord:
         raise ValueError("missing currency")
 
     status_val = data.get("status")
-    if status_val not in VALID_STATUSES:
+    if not isinstance(status_val, str) or status_val not in VALID_STATUSES:
         raise ValueError(f"invalid status {status_val!r}")
 
     paid_on_val = data.get("paid_on")
@@ -629,9 +720,16 @@ def _load_all_jobs_tolerant(base_dir: Path) -> list[JobRecord]:
     for path in _iter_job_files(base_dir):
         rel = path.relative_to(base_dir).as_posix()
         try:
-            records.append(_load_job_record(path, base_dir))
+            rec = _load_job_record(path, base_dir)
         except (FrontMatterError, ValueError) as exc:
             print(f"warning: {rel}: {exc}", file=sys.stderr)
+            continue
+        if rec.currency != "MOP":
+            print(
+                f'warning: {rel}: currency is {rec.currency!r} (expected "MOP"); excluded from MOP total',
+                file=sys.stderr,
+            )
+        records.append(rec)
     return records
 
 
@@ -639,22 +737,22 @@ def _sort_jobs(jobs: list[JobRecord]) -> list[JobRecord]:
     return sorted(jobs, key=lambda j: (j.date, j.path.name), reverse=True)
 
 
-def _format_amount_cell(amount: Decimal | None) -> str:
+def _format_amount_cell(amount: Decimal | None, currency: str = "MOP") -> str:
     if amount is None:
         return "-"
-    return f"MOP {amount:,.2f}"
+    return f"{currency} {amount:,.2f}"
 
 
 def _format_job_line(job: JobRecord) -> str:
     site = job.site if job.site is not None else "(no site)"
     client = job.client if job.client is not None else "-"
-    amt = _format_amount_cell(job.amount)
+    amt = _format_amount_cell(job.amount, job.currency)
     return f"{job.date}  {site}  {client}  {job.kind}  {job.status}  {amt}  {job.rel_path}"
 
 
 def format_footer(jobs: list[JobRecord]) -> str:
     count = len(jobs)
-    total = sum((j.amount for j in jobs if j.amount is not None), Decimal("0"))
+    total = sum((j.amount for j in jobs if j.amount is not None and j.currency == "MOP"), Decimal("0"))
     missing = sum(1 for j in jobs if j.amount is None)
     word = "job" if count == 1 else "jobs"
     return f"{count} {word}, MOP {total:,.2f}, {missing} without an amount"
@@ -682,6 +780,14 @@ def _strip_token_wrappers(token: str) -> str:
     return core
 
 
+def _first_ascii_token(text: str) -> str | None:
+    s = text.lstrip()
+    m = re.match(r"^([\x21-\x7e]+)", s)
+    if not m:
+        return None
+    return _strip_token_wrappers(m.group(1))
+
+
 def _starts_with_ascii_secret_token(text: str) -> bool:
     s = text.lstrip()
     m = re.match(r"^([\x21-\x7e]+)", s)
@@ -696,7 +802,7 @@ def _starts_with_ascii_secret_token(text: str) -> bool:
     if not (at_line_end or ended_at_punct):
         return False
     core = _strip_token_wrappers(raw_tok)
-    return len(core) >= 4 and bool(re.search(r"[A-Za-z0-9]", core))
+    return len(core) >= 4 and bool(re.search(r"[A-Za-z0-9]", core)) and core.lower() not in _NON_SECRET_WORDS
 
 
 def _starts_with_cred_pair(text: str) -> bool:
@@ -707,25 +813,43 @@ def _starts_with_cred_pair(text: str) -> bool:
     rhs = m.group(2).strip()
     if not rhs or SAFE_REF_PREFIX_RE.match(rhs):
         return False
-    if _starts_with_ascii_secret_token(rhs):
+    tok = _first_ascii_token(rhs)
+    if not tok:
+        return False
+    if len(tok) >= 4 and re.search(r"[A-Za-z0-9]", tok) and tok.lower() not in _NON_SECRET_WORDS:
         return True
-    tok_match = re.match(r"^([\x21-\x7e]+)", rhs)
-    return bool(tok_match and re.search(r"\d", tok_match.group(1)))
+    return bool(re.search(r"\d", tok))
 
 
-def _delim_val_has_secret(val: str) -> bool:
+def _is_secret_token(val: str, *, is_pin: bool = False) -> bool:
     if not val:
         return False
-    if _starts_with_ascii_secret_token(val):
-        return True
     if _starts_with_cred_pair(val):
         return True
-    if re.search(r"\d", val):
-        if re.match(r"^[\x21-\x7e]", val):
-            return True
-        if re.search(r"(?<![A-Za-z0-9])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,}(?![A-Za-z0-9])", val):
-            return True
-    return False
+    tok = _first_ascii_token(val)
+    if not tok:
+        return False
+    if is_pin and re.search(r"\d{3,}", tok):
+        return True
+    return (
+        len(tok) >= 4
+        and bool(re.search(r"[A-Za-z0-9]", tok))
+        and tok.lower() not in _NON_SECRET_WORDS
+    )
+
+
+def _is_login_two_token_secret(val: str) -> bool:
+    parts = val.split()
+    if len(parts) != 2:
+        return False
+    if not all(re.fullmatch(r"[\x21-\x7e]+", p) for p in parts):
+        return False
+    tok2 = _strip_token_wrappers(parts[1])
+    return (
+        len(tok2) >= 4
+        and bool(re.search(r"[A-Za-z0-9]", tok2))
+        and tok2.lower() not in _NON_SECRET_WORDS
+    )
 
 
 def _line_has_password(line: str) -> bool:
@@ -742,6 +866,7 @@ def _line_has_password(line: str) -> bool:
         is_login = kw_lower == "login"
         is_pass = kw_lower == "pass"
         is_cjk = kw in ("\u5bc6\u78bc", "\u5bc6\u7801")
+        is_pin = bool(re.match(r"^pin(?:\s|\u78bc|\u7801|$)", kw_lower))
 
         delim_match = DELIM_VALUE_RE.match(rest)
         if delim_match:
@@ -750,7 +875,11 @@ def _line_has_password(line: str) -> bool:
                 continue
             if is_old_new:
                 return True
-            if _delim_val_has_secret(val):
+            if is_login:
+                if _starts_with_cred_pair(val) or _is_login_two_token_secret(val):
+                    return True
+                continue
+            if _is_secret_token(val, is_pin=is_pin):
                 return True
             continue
 
@@ -770,11 +899,9 @@ def _line_has_password(line: str) -> bool:
                     continue
                 if _starts_with_cred_pair(after_copula):
                     return True
-                tok_match = re.match(r"^([\x21-\x7e]+)", after_copula)
-                if tok_match:
-                    tok = _strip_token_wrappers(tok_match.group(1))
-                    if len(tok) >= 4 and re.search(r"[A-Za-z0-9]", tok):
-                        return True
+                tok = _first_ascii_token(after_copula)
+                if tok and len(tok) >= 4 and re.search(r"[A-Za-z0-9]", tok) and tok.lower() not in _NON_SECRET_WORDS:
+                    return True
             space_match = CJK_SPACE_RE.match(rest)
             if space_match:
                 after_space = space_match.group(1)
@@ -794,6 +921,15 @@ def _line_has_password(line: str) -> bool:
                     return True
             continue
 
+        is_was_match = IS_WAS_VALUE_RE.match(rest)
+        if is_was_match:
+            val = is_was_match.group(1).strip()
+            if SAFE_REF_PREFIX_RE.match(val):
+                continue
+            if _is_secret_token(val, is_pin=is_pin):
+                return True
+            continue
+
         if is_pass:
             user_match = USER_PREFIX_RE.search(before)
             if user_match and user_match.group(1).lower() not in _USER_STOPWORDS:
@@ -808,8 +944,11 @@ def _line_has_password(line: str) -> bool:
 
         adj_match = ASCII_ADJ_VALUE_RE.match(rest)
         if adj_match:
-            tok = adj_match.group(1)
-            if re.search(r"\d", tok):
+            tok = _strip_token_wrappers(adj_match.group(1))
+            if is_pin:
+                if re.search(r"\d{3,}", tok):
+                    return True
+            elif re.search(r"\d", tok):
                 return True
     return False
 
@@ -876,6 +1015,14 @@ def _scan_text_problems(
     return problems
 
 
+def _check_base_dir(dir_arg: str) -> Path | None:
+    base_dir = Path(dir_arg).resolve()
+    if not base_dir.is_dir():
+        print(f"error: --dir is not a directory: {dir_arg}", file=sys.stderr)
+        return None
+    return base_dir
+
+
 def _load_registry_or_exit(base_dir: Path) -> NameRegistry:
     try:
         return NameRegistry.load(base_dir)
@@ -885,7 +1032,9 @@ def _load_registry_or_exit(base_dir: Path) -> NameRegistry:
 
 
 def cmd_list(args: argparse.Namespace) -> int:
-    base_dir = Path(args.dir).resolve()
+    base_dir = _check_base_dir(args.dir)
+    if base_dir is None:
+        return 2
     registry: NameRegistry | None = None
     canonical_site: str | None = None
     canonical_client: str | None = None
@@ -956,7 +1105,9 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 
 def cmd_unpaid(args: argparse.Namespace) -> int:
-    base_dir = Path(args.dir).resolve()
+    base_dir = _check_base_dir(args.dir)
+    if base_dir is None:
+        return 2
     jobs = [j for j in _load_all_jobs_tolerant(base_dir) if j.status in UNPAID_STATUSES]
     ordered = _sort_jobs(jobs)
 
@@ -983,7 +1134,9 @@ def cmd_unpaid(args: argparse.Namespace) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    base_dir = Path(args.dir).resolve()
+    base_dir = _check_base_dir(args.dir)
+    if base_dir is None:
+        return 2
     problems: list[tuple[str, int, str]] = []
 
     registry: NameRegistry | None = None
@@ -999,7 +1152,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     for path in job_files:
         rel_path = path.relative_to(base_dir).as_posix()
         try:
-            raw_text = path.read_text(encoding="utf-8")
+            raw_text = path.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as exc:
             problems.append((rel_path, 0, f"cannot read UTF-8: {exc}"))
             continue
@@ -1084,7 +1237,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 
         # kind
         kind_val = data.get("kind")
-        if kind_val not in VALID_KINDS:
+        if not isinstance(kind_val, str) or kind_val not in VALID_KINDS:
             problems.append((rel_path, field_line("kind"), f"invalid kind: {kind_val!r}"))
 
         # amount
@@ -1102,13 +1255,21 @@ def cmd_check(args: argparse.Namespace) -> int:
 
         # status
         status_val = data.get("status")
-        if status_val not in VALID_STATUSES:
+        if not isinstance(status_val, str) or status_val not in VALID_STATUSES:
             problems.append((rel_path, field_line("status"), f"invalid status: {status_val!r}"))
 
         # paid_on
         paid_on_val = data.get("paid_on")
         if paid_on_val is not None and not is_valid_date(paid_on_val):
             problems.append((rel_path, field_line("paid_on"), f"invalid paid_on date: {paid_on_val!r}"))
+        elif status_val == "paid" and paid_on_val is None and data.get("notion") is None:
+            problems.append(
+                (
+                    rel_path,
+                    field_line("paid_on") or field_line("status"),
+                    "paid job is missing paid_on date",
+                )
+            )
 
         # check
         check_val = data.get("check")
@@ -1161,7 +1322,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     for site_path in _iter_site_files(base_dir):
         rel_path = site_path.relative_to(base_dir).as_posix()
         try:
-            raw_text = site_path.read_text(encoding="utf-8")
+            raw_text = site_path.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as exc:
             problems.append((rel_path, 0, f"cannot read UTF-8: {exc}"))
             continue
@@ -1181,8 +1342,94 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 1 if prob_count > 0 else 0
 
 
+def _write_new_job_atomic(
+    base_dir: Path,
+    year: str,
+    base_stem: str,
+    content: str,
+) -> Path:
+    content_bytes = content.encode("utf-8")
+    jobs_dir = base_dir / "jobs"
+    year_dir = jobs_dir / year
+    tmp_path: Path | None = None
+    created_jobs_dir = False
+    created_year_dir = False
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            prefix=".tmp-cctv-",
+            dir=base_dir,
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(content_bytes)
+            fh.flush()
+            os.fsync(fh.fileno())
+
+        created_jobs_dir = not jobs_dir.exists()
+        created_year_dir = not year_dir.exists()
+        year_dir.mkdir(parents=True, exist_ok=True)
+
+        suffix = 1
+        use_fallback = False
+        while True:
+            stem = base_stem if suffix == 1 else f"{base_stem}-{suffix}"
+            candidate = year_dir / f"{stem}.md"
+            try:
+                os.link(tmp_path, candidate)
+                return candidate
+            except FileExistsError:
+                suffix += 1
+            except OSError as exc:
+                if exc.errno in _HARDLINK_UNSUPPORTED_ERRNOS:
+                    use_fallback = True
+                    break
+                raise
+
+        if use_fallback:
+            while True:
+                stem = base_stem if suffix == 1 else f"{base_stem}-{suffix}"
+                candidate = year_dir / f"{stem}.md"
+                try:
+                    with candidate.open("xb") as fh:
+                        fh.write(content_bytes)
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                    return candidate
+                except FileExistsError:
+                    suffix += 1
+                except OSError:
+                    try:
+                        candidate.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    raise
+        raise OSError("failed to place job note")
+    except OSError:
+        if created_year_dir:
+            try:
+                year_dir.rmdir()
+            except OSError:
+                pass
+        if created_jobs_dir:
+            try:
+                jobs_dir.rmdir()
+            except OSError:
+                pass
+        raise
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def cmd_new(args: argparse.Namespace) -> int:
-    base_dir = Path(args.dir).resolve()
+    base_dir = _check_base_dir(args.dir)
+    if base_dir is None:
+        return 2
 
     if not is_valid_date(args.date):
         print(f'error: invalid --date "{args.date}" (expected YYYY-MM-DD)', file=sys.stderr)
@@ -1205,6 +1452,13 @@ def cmd_new(args: argparse.Namespace) -> int:
 
     if args.paid_on is not None and not is_valid_date(args.paid_on):
         print(f'error: invalid --paid-on "{args.paid_on}" (expected YYYY-MM-DD)', file=sys.stderr)
+        return 2
+
+    if args.status == "paid" and args.paid_on is None:
+        print(
+            "error: --status paid requires a payment date; add --paid-on YYYY-MM-DD",
+            file=sys.stderr,
+        )
         return 2
 
     amount_dec: Decimal | None = None
@@ -1234,7 +1488,14 @@ def cmd_new(args: argparse.Namespace) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
-    body = sys.stdin.read()
+    try:
+        if hasattr(sys.stdin, "buffer"):
+            body = sys.stdin.buffer.read().decode("utf-8-sig")
+        else:
+            body = sys.stdin.read()
+    except (UnicodeDecodeError, OSError) as exc:
+        print(f"error: stdin must be valid UTF-8: {exc}", file=sys.stderr)
+        return 2
 
     password_lines = _find_password_lines(body)
     if password_lines:
@@ -1262,21 +1523,13 @@ def cmd_new(args: argparse.Namespace) -> int:
         "notion": None,
     }
     content = _render_job_markdown(fields, body)
-
-    year_dir = base_dir / "jobs" / args.date[:4]
-    year_dir.mkdir(parents=True, exist_ok=True)
-
     base_stem = expected_stem_base(args.date, canonical_site, canonical_client)
-    suffix = 1
-    while True:
-        stem = base_stem if suffix == 1 else f"{base_stem}-{suffix}"
-        target = year_dir / f"{stem}.md"
-        try:
-            with target.open("x", encoding="utf-8", newline="\n") as fh:
-                fh.write(content)
-            break
-        except FileExistsError:
-            suffix += 1
+
+    try:
+        target = _write_new_job_atomic(base_dir, args.date[:4], base_stem, content)
+    except OSError as exc:
+        print(f"error: cannot write job note: {exc}", file=sys.stderr)
+        return 2
 
     print(target.relative_to(base_dir).as_posix())
     return 0

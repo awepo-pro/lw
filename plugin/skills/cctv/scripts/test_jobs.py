@@ -3,13 +3,19 @@
 
 from __future__ import annotations
 
+import errno
+import io
 import json
+import os
+import resource
+import signal
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from textwrap import dedent
+from unittest import mock
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SCRIPT = SCRIPT_DIR / "jobs.py"
@@ -1024,6 +1030,542 @@ class TestJobsEdgeCases(unittest.TestCase):
             _write_file(d / "sites/harbour-mall.md", "# Harbour Mall\n\n" + "\n".join(clean_lines) + "\n")
             chk = _run_cli("check", "--dir", str(d))
             self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+
+
+class TestFinalReviewFixes(unittest.TestCase):
+    def test_fix1_atomic_new_fsize_failure_leaves_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "cctv"
+            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
+
+            def _limit_fsize() -> None:
+                signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                resource.setrlimit(resource.RLIMIT_FSIZE, (80, 80))
+
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(SCRIPT),
+                    "new",
+                    "--dir",
+                    str(d),
+                    "--date",
+                    "2026-03-05",
+                    "--site",
+                    "Harbour Mall",
+                    "--client",
+                    "Acme",
+                    "--amount",
+                    "500",
+                ],
+                input="Replaced NVR fan and checked ch 1-8 recording.\n",
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                preexec_fn=_limit_fsize,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 2, res.stderr)
+            self.assertIn("error:", res.stderr.lower())
+            self.assertNotIn("Traceback", res.stderr)
+            self.assertFalse((d / "jobs").exists())
+            self.assertEqual([p.name for p in d.iterdir()], ["names.json"])
+
+    def test_fix1_atomic_new_hardlink_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "cctv"
+            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
+
+            argv = [
+                "new",
+                "--dir",
+                str(d),
+                "--date",
+                "2026-03-05",
+                "--site",
+                "Harbour Mall",
+                "--client",
+                "Acme",
+                "--amount",
+                "500",
+            ]
+            with mock.patch("os.link", side_effect=OSError(errno.EOPNOTSUPP, "not supported")) as m_link:
+                out1 = io.StringIO()
+                with mock.patch.object(sys, "stdin", io.StringIO("First visit.\n")), mock.patch.object(
+                    sys, "stdout", out1
+                ):
+                    rc1 = jobs.main(argv)
+                self.assertEqual(rc1, 0)
+                self.assertEqual(out1.getvalue().strip(), "jobs/2026/2026-03-05-harbour-mall-acme.md")
+
+                out2 = io.StringIO()
+                with mock.patch.object(sys, "stdin", io.StringIO("Second visit.\n")), mock.patch.object(
+                    sys, "stdout", out2
+                ):
+                    rc2 = jobs.main(argv)
+                self.assertEqual(rc2, 0)
+                self.assertEqual(out2.getvalue().strip(), "jobs/2026/2026-03-05-harbour-mall-acme-2.md")
+                self.assertGreaterEqual(m_link.call_count, 2)
+
+            leftovers = [p.name for p in d.iterdir() if p.name.startswith(".tmp-cctv-")]
+            self.assertEqual(leftovers, [])
+            chk = _run_cli("check", "--dir", str(d))
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+
+    def test_fix2_non_string_status_and_kind_no_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "cctv"
+            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
+            _write_file(
+                d / "jobs/2026/2026-03-01-harbour-mall-acme.md",
+                _make_job_text(date="2026-03-01", site="Harbour Mall", client="Acme", amount="500"),
+            )
+            _write_file(
+                d / "jobs/2026/2026-03-02-pier-9-acme.md",
+                dedent("""\
+                    ---
+                    type: cctv-job
+                    date: 2026-03-02
+                    end: null
+                    time: null
+                    site: Pier 9
+                    client: Acme
+                    kind: service-call
+                    amount: 300
+                    currency: MOP
+                    status:
+                      - pending
+                    paid_on: null
+                    check: []
+                    notion: null
+                    ---
+
+                    Bad status list.
+                """),
+            )
+            _write_file(
+                d / "jobs/2026/2026-03-03-pier-9-acme.md",
+                dedent("""\
+                    ---
+                    type: cctv-job
+                    date: 2026-03-03
+                    end: null
+                    time: null
+                    site: Pier 9
+                    client: Acme
+                    kind: [service-call]
+                    amount: 200
+                    currency: MOP
+                    status: pending
+                    paid_on: null
+                    check: []
+                    notion: null
+                    ---
+
+                    Bad kind list.
+                """),
+            )
+
+            chk = _run_cli("check", "--dir", str(d))
+            self.assertEqual(chk.returncode, 1)
+            self.assertNotIn("Traceback", chk.stderr)
+            self.assertNotIn("Traceback", chk.stdout)
+            self.assertIn("2026-03-02-pier-9-acme.md:", chk.stdout)
+            self.assertIn("invalid status", chk.stdout)
+            self.assertIn("2026-03-03-pier-9-acme.md:", chk.stdout)
+            self.assertIn("invalid kind", chk.stdout)
+
+            for subcmd in ("list", "unpaid"):
+                res = _run_cli(subcmd, "--dir", str(d))
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertNotIn("Traceback", res.stderr)
+                self.assertIn("warning: jobs/2026/2026-03-02-pier-9-acme.md:", res.stderr)
+                self.assertIn("warning: jobs/2026/2026-03-03-pier-9-acme.md:", res.stderr)
+                self.assertEqual(res.stdout.strip().splitlines()[-1], "1 job, MOP 500.00, 0 without an amount")
+
+    def test_fix3_non_mop_currency_warns_and_excluded_from_total(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "cctv"
+            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
+            _write_file(
+                d / "jobs/2026/2026-03-01-harbour-mall-acme.md",
+                _make_job_text(
+                    date="2026-03-01", site="Harbour Mall", client="Acme", amount="500", currency="MOP"
+                ),
+            )
+            _write_file(
+                d / "jobs/2026/2026-03-05-pier-9-acme.md",
+                _make_job_text(
+                    date="2026-03-05", site="Pier 9", client="Acme", amount="300", currency="USD"
+                ),
+            )
+
+            for subcmd in ("list", "unpaid"):
+                res = _run_cli(subcmd, "--dir", str(d))
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn("warning:", res.stderr)
+                self.assertIn("USD", res.stderr)
+                self.assertIn("USD 300.00", res.stdout)
+                self.assertNotIn("MOP 300.00", res.stdout)
+                self.assertEqual(res.stdout.strip().splitlines()[-1], "2 jobs, MOP 500.00, 0 without an amount")
+
+            chk = _run_cli("check", "--dir", str(d))
+            self.assertEqual(chk.returncode, 1)
+            self.assertIn('currency must be "MOP"', chk.stdout)
+
+    def test_fix4_utf8_bom_in_notes_and_names_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "cctv"
+            (d / "jobs/2026").mkdir(parents=True)
+            (d / "sites").mkdir(parents=True)
+            bom = b"\xef\xbb\xbf"
+            (d / "names.json").write_bytes(bom + json.dumps(SAMPLE_NAMES, ensure_ascii=False).encode("utf-8"))
+            job_text = _make_job_text(date="2026-03-05", site="Harbour Mall", client="Acme", amount="500")
+            (d / "jobs/2026/2026-03-05-harbour-mall-acme.md").write_bytes(bom + job_text.encode("utf-8"))
+            (d / "sites/harbour-mall.md").write_bytes(bom + "# Harbour Mall\n\nNVR in back office.\n".encode("utf-8"))
+
+            res_list = _run_cli("list", "--dir", str(d), "--site", "Harbour Mall")
+            self.assertEqual(res_list.returncode, 0, res_list.stderr)
+            self.assertEqual(res_list.stderr, "")
+            self.assertEqual(res_list.stdout.strip().splitlines()[-1], "1 job, MOP 500.00, 0 without an amount")
+
+            res_unpaid = _run_cli("unpaid", "--dir", str(d))
+            self.assertEqual(res_unpaid.returncode, 0, res_unpaid.stderr)
+            self.assertEqual(res_unpaid.stdout.strip().splitlines()[-1], "1 job, MOP 500.00, 0 without an amount")
+
+            chk = _run_cli("check", "--dir", str(d))
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+            self.assertEqual(chk.stdout.strip(), "1 job, 0 problems")
+
+    def test_fix5_password_new_patterns_and_clean_cases(self) -> None:
+        new_hits = [
+            ("PIN code: 0482", "0482"),
+            ("pin code 1234", "1234"),
+            ("PIN code is 9876", "9876"),
+            ("pin no: 456", "456"),
+            ("pin no. 1234", "1234"),
+            ("pin no is 789", "789"),
+            ("PIN: 123", "123"),
+            ("PIN is 321", "321"),
+            ("password: swordfish (main NVR)", "swordfish"),
+            ("password: swordfish for NVR", "swordfish"),
+            ("password is swordfish", "swordfish"),
+            ("password was swordfish", "swordfish"),
+            ("password - swordfish", "swordfish"),
+            ("login: admin swordfish", "swordfish"),
+            ("login: sa swordfish", "swordfish"),
+            ("NVR pw: abcde (changed)", "abcde"),
+        ]
+        clean_cases = [
+            "password changed by the manager",
+            "password: changed by the manager",
+            "password is unknown",
+            "password was reset by customer",
+            "password - not needed",
+            "login: admin changed",
+            'login: see "Harbour Mall NVR"',
+            "8-pin connector",
+            "PIN code: changed",
+            "PIN: 12",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "cctv"
+            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
+            for line, secret in new_hits:
+                with self.subTest(hit=line):
+                    res = _run_cli(
+                        "new",
+                        "--dir",
+                        str(d),
+                        "--date",
+                        "2026-03-05",
+                        "--site",
+                        "Pier 9",
+                        stdin_text=line + "\n",
+                    )
+                    self.assertEqual(res.returncode, 2, f"expected new to reject {line!r}")
+                    self.assertNotIn(secret, res.stderr)
+                    self.assertNotIn(secret, res.stdout)
+
+                    _write_file(d / "sites/pier-9.md", f"# Pier 9\n\n{line}\n")
+                    chk = _run_cli("check", "--dir", str(d))
+                    self.assertEqual(chk.returncode, 1, f"expected check to flag {line!r}")
+                    self.assertNotIn(secret, chk.stdout)
+
+            _write_file(d / "sites/pier-9.md", "# Pier 9\n\n" + "\n".join(clean_cases) + "\n")
+            ok = _run_cli(
+                "new",
+                "--dir",
+                str(d),
+                "--date",
+                "2026-03-05",
+                "--site",
+                "Pier 9",
+                stdin_text="\n".join(clean_cases) + "\n",
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            chk = _run_cli("check", "--dir", str(d))
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+
+    def test_fix6_paid_requires_paid_on_except_imported_notion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "cctv"
+            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
+
+            bad_new = _run_cli(
+                "new",
+                "--dir",
+                str(d),
+                "--date",
+                "2026-03-05",
+                "--site",
+                "Harbour Mall",
+                "--status",
+                "paid",
+                "--amount",
+                "500",
+                stdin_text="Paid cash on site.\n",
+            )
+            self.assertEqual(bad_new.returncode, 2)
+            self.assertIn("--paid-on YYYY-MM-DD", bad_new.stderr)
+            self.assertFalse((d / "jobs").exists())
+
+            ok_new = _run_cli(
+                "new",
+                "--dir",
+                str(d),
+                "--date",
+                "2026-03-05",
+                "--site",
+                "Harbour Mall",
+                "--status",
+                "paid",
+                "--paid-on",
+                "2026-03-05",
+                "--amount",
+                "500",
+                stdin_text="Paid cash on site.\n",
+            )
+            self.assertEqual(ok_new.returncode, 0, ok_new.stderr)
+
+            # Imported Notion paid job with paid_on: null must stay clean
+            _write_file(
+                d / "jobs/2026/2026-03-06-pier-9.md",
+                _make_job_text(
+                    date="2026-03-06",
+                    site="Pier 9",
+                    client="null",
+                    status="paid",
+                    paid_on="null",
+                    notion="0123456789abcdef0123456789abcdef",
+                ),
+            )
+            chk_clean = _run_cli("check", "--dir", str(d))
+            self.assertEqual(chk_clean.returncode, 0, chk_clean.stdout + chk_clean.stderr)
+            self.assertEqual(chk_clean.stdout.strip(), "2 jobs, 0 problems")
+
+            # Non-imported paid job with paid_on: null must be flagged
+            _write_file(
+                d / "jobs/2026/2026-03-07-pier-9.md",
+                _make_job_text(
+                    date="2026-03-07",
+                    site="Pier 9",
+                    client="null",
+                    status="paid",
+                    paid_on="null",
+                    notion="null",
+                ),
+            )
+            chk_bad = _run_cli("check", "--dir", str(d))
+            self.assertEqual(chk_bad.returncode, 1)
+            self.assertIn("2026-03-07-pier-9.md:", chk_bad.stdout)
+            self.assertIn("paid_on", chk_bad.stdout)
+
+    def test_fix7_non_utf8_stdin_and_non_dir_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "cctv"
+            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
+
+            bad_stdin = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(SCRIPT),
+                    "new",
+                    "--dir",
+                    str(d),
+                    "--date",
+                    "2026-03-05",
+                    "--site",
+                    "Harbour Mall",
+                ],
+                input=b"\xff\xfe invalid utf8\n",
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(bad_stdin.returncode, 2)
+            stderr_text = bad_stdin.stderr.decode("utf-8", errors="replace")
+            self.assertIn("error:", stderr_text.lower())
+            self.assertNotIn("Traceback", stderr_text)
+            self.assertFalse((d / "jobs").exists())
+
+            notadir = Path(tmp) / "notadir"
+            notadir.write_text("file not folder\n", encoding="utf-8")
+            for args in (
+                ("new", "--dir", str(notadir), "--date", "2026-03-05", "--no-site"),
+                ("list", "--dir", str(notadir)),
+                ("unpaid", "--dir", str(notadir)),
+                ("check", "--dir", str(notadir)),
+            ):
+                with self.subTest(args=args):
+                    res = _run_cli(*args, stdin_text="Body.\n" if args[0] == "new" else None)
+                    self.assertEqual(res.returncode, 2)
+                    self.assertIn("error:", res.stderr.lower())
+                    self.assertNotIn("Traceback", res.stderr)
+
+    def test_fix8_block_list_tab_and_flow_list_apostrophe(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "cctv"
+            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
+            _write_file(
+                d / "jobs/2026/2026-03-05-harbour-mall-acme.md",
+                (
+                    "---\n"
+                    "type: cctv-job\n"
+                    "date: 2026-03-05\n"
+                    "end: null\n"
+                    "time: null\n"
+                    "site: Harbour Mall\n"
+                    "client: Acme\n"
+                    "kind: service-call\n"
+                    "amount: 500\n"
+                    "currency: MOP\n"
+                    "status: pending\n"
+                    "paid_on: null\n"
+                    "check:\n"
+                    "  -\tamount\n"
+                    "notion: null\n"
+                    "---\n\n"
+                    "Tab in block list.\n"
+                ),
+            )
+            _write_file(
+                d / "jobs/2026/2026-03-06-pier-9-acme.md",
+                _make_job_text(
+                    date="2026-03-06",
+                    site="Pier 9",
+                    client="Acme",
+                    amount="400",
+                    check="[confirm client's price] # inline comment",
+                ),
+            )
+            res = _run_cli("list", "--dir", str(d), "--json")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stderr, "")
+            rows = json.loads(res.stdout)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0]["check"], ["confirm client's price"])
+            self.assertEqual(rows[1]["check"], ["amount"])
+
+            chk = _run_cli("check", "--dir", str(d))
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+            self.assertEqual(chk.stdout.strip(), "2 jobs, 0 problems")
+
+    def test_fix9_amount_neg_zero_max_and_decimal_places(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "cctv"
+            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
+
+            # -0 becomes 0
+            r_zero = _run_cli(
+                "new",
+                "--dir",
+                str(d),
+                "--date",
+                "2026-03-05",
+                "--site",
+                "Harbour Mall",
+                "--amount",
+                "-0",
+                stdin_text="Warranty check.\n",
+            )
+            self.assertEqual(r_zero.returncode, 0, r_zero.stderr)
+            written = (d / r_zero.stdout.strip()).read_text(encoding="utf-8")
+            self.assertIn("amount: 0\n", written)
+            self.assertNotIn("amount: -0", written)
+            r_list_zero = _run_cli("list", "--dir", str(d))
+            self.assertEqual(r_list_zero.returncode, 0)
+            self.assertNotIn("-0.00", r_list_zero.stdout)
+            self.assertIn("MOP 0.00", r_list_zero.stdout)
+
+            # Reject over 999999999.99 and >2 decimals in new
+            for bad_amt in ("1000000000", "999999999.991", "1e5000", "12.345", "0.001"):
+                with self.subTest(bad_new_amount=bad_amt):
+                    r_bad = _run_cli(
+                        "new",
+                        "--dir",
+                        str(d),
+                        "--date",
+                        "2026-03-06",
+                        "--site",
+                        "Pier 9",
+                        "--amount",
+                        bad_amt,
+                        stdin_text="Bad amount.\n",
+                    )
+                    self.assertEqual(r_bad.returncode, 2)
+                    self.assertIn("error:", r_bad.stderr.lower())
+
+            # Exact max 999999999.99 is allowed and stays exact in JSON
+            r_max = _run_cli(
+                "new",
+                "--dir",
+                str(d),
+                "--date",
+                "2026-03-06",
+                "--site",
+                "Pier 9",
+                "--amount",
+                "999999999.99",
+                stdin_text="Large project.\n",
+            )
+            self.assertEqual(r_max.returncode, 0, r_max.stderr)
+            r_json_ok = _run_cli("list", "--dir", str(d), "--site", "Pier 9", "--json")
+            self.assertEqual(json.loads(r_json_ok.stdout)[0]["amount"], 999999999.99)
+
+            # Hand-edited bad amounts: check flags them; list/unpaid warn and exclude from total
+            _write_file(
+                d / "jobs/2026/2026-03-07-pier-9.md",
+                _make_job_text(date="2026-03-07", site="Pier 9", client="null", amount="1e5000"),
+            )
+            _write_file(
+                d / "jobs/2026/2026-03-08-pier-9.md",
+                _make_job_text(date="2026-03-08", site="Pier 9", client="null", amount="12345678901234567.89"),
+            )
+            _write_file(
+                d / "jobs/2026/2026-03-09-pier-9.md",
+                _make_job_text(date="2026-03-09", site="Pier 9", client="null", amount="12.345"),
+            )
+
+            chk = _run_cli("check", "--dir", str(d))
+            self.assertEqual(chk.returncode, 1)
+            self.assertIn("2026-03-07-pier-9.md:", chk.stdout)
+            self.assertIn("2026-03-08-pier-9.md:", chk.stdout)
+            self.assertIn("2026-03-09-pier-9.md:", chk.stdout)
+
+            for args in (("list",), ("list", "--json"), ("unpaid",)):
+                res = _run_cli(*args, "--dir", str(d))
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertNotIn("Traceback", res.stderr)
+                self.assertIn("2026-03-07-pier-9.md:", res.stderr)
+                self.assertIn("2026-03-08-pier-9.md:", res.stderr)
+                self.assertIn("2026-03-09-pier-9.md:", res.stderr)
+                if "--json" not in args:
+                    self.assertEqual(
+                        res.stdout.strip().splitlines()[-1],
+                        "2 jobs, MOP 999,999,999.99, 0 without an amount",
+                    )
 
 
 if __name__ == "__main__":
