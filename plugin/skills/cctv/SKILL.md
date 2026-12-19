@@ -18,7 +18,7 @@ bad fields, missing media, and leaked passwords.
 
 1. **Never save a password, PIN, passcode or master code in the vault.** The vault syncs to every device and git keeps
    old versions forever. Write `login: see "<entry name>"` instead. If the user dictates a password, do not save it
-   and tell them why.
+   and tell them why (`jobs.py new` also refuses a body that looks like it holds a password).
 2. **Keep the user's own words in the body.** Do not rewrite or summarise what they dictated.
 3. **Totals come from `jobs.py`, never from you.** Never add or count money in your head.
 4. **Ask only for a missing date, site or client; never guess an amount.** Leave `--amount` out when the price is not
@@ -67,6 +67,9 @@ python3 "$SKILL/scripts/jobs.py" check --dir "$D"
 
 Useful flags: `--end YYYY-MM-DD`, `--time "09:00-11:00"`, `--no-site`, `--kind project`, `--status pending|partial|paid|cancelled`.
 `jobs.py new` prints the new vault-relative path (`jobs/2026/2026-03-05-harbour-mall-acme.md`) and never overwrites.
+It scans the body before writing and refuses (exit 2) if any line looks like it holds a password.
+
+Look at each photo and video first; if a password is readable in it, do not store it.
 
 **Photos:** resize outside the vault to at most 2000 px and strip metadata (including GPS), name `<stem>-NN.jpg`, move
 into `media/<YYYY>/`, and embed `![[<stem>-01.jpg]]` in the job body:
@@ -77,11 +80,11 @@ magick "$SRC_PHOTO" -auto-orient -resize '2000x2000>' -quality 80 -strip /tmp/ph
 mv /tmp/photo.jpg "$D/media/2026/<stem>-01.jpg"
 ```
 
-**Videos:** compress to 720p outside the vault, store with `lw storage add`, and write the stored name in the job note
-(do not put large videos in `media/`):
+**Videos:** compress to 720p outside the vault and strip metadata (including GPS), store with `lw storage add`, and
+write the stored name in the job note (do not put large videos in `media/`):
 
 ```bash
-ffmpeg -y -i "$SRC_VIDEO" -vf "scale=-2:'min(720,ih)'" -c:v libx264 -crf 26 -c:a aac -movflags +faststart /tmp/video.mp4
+ffmpeg -y -i "$SRC_VIDEO" -map_metadata -1 -vf "scale=-2:'min(720,ih)'" -c:v libx264 -crf 26 -c:a aac -movflags +faststart /tmp/video.mp4
 LW storage add --vault "$VAULT" --name "<stem>-01.mp4" -m "CCTV job video" /tmp/video.mp4
 rm -f /tmp/video.mp4
 ```
@@ -105,6 +108,8 @@ was done. Report totals verbatim from the script's footer line.
    - Marking a job `paid` **requires** setting `paid_on: YYYY-MM-DD` (ask for the date if not given; use today if the
      user says "paid today").
    - Marking `partial` or updating `amount` changes only those fields.
+   - If `date`, `site`, or `client` changes, rename the note (and year folder if needed) and its media to the new stem
+     and update the embeds, then run `check`.
 3. Run `python3 "$SKILL/scripts/jobs.py" check --dir "$D"`.
 
 ## Job 4: unpaid summary

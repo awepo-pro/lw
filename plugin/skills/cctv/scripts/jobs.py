@@ -29,17 +29,31 @@ REDACTED_MARKER_RE = re.compile(
     r"\[password removed,\s*see password manager\]",
     re.IGNORECASE,
 )
-SAFE_REF_RE = re.compile(
-    r"""^\(?see\s+(?:password\s+manager|["'\u201c\u2018][^"'\u201d\u2019]+["'\u201d\u2019])\)?\.?$""",
+SAFE_REF_PREFIX_RE = re.compile(
+    r"""^[("'`\u201c\u2018]*see\s+(?:password\s+manager|["'\u201c\u2018][^"'\u201d\u2019]+["'\u201d\u2019])[)"'`\u201d\u2019]*(?:$|[.,;\s\uff0c\u3002\uff1b])""",
     re.IGNORECASE,
 )
 PASSWORD_KW_RE = re.compile(
-    r"(?:(?<![A-Za-z0-9_])(?:password|passwd|pwd|pw|passcode|master\s+code|pin(?:\u78bc|\u7801)?)(?![A-Za-z0-9_])|\u5bc6\u78bc|\u5bc6\u7801)",
+    r"(?:(?<![A-Za-z0-9_])(?:(?:old|new)[\s_]+(?:password|passwd|pwd|pw|pass)|password|passwd|pwd|pw|passcode|pass|(?:master|installer|user|alarm|access|door|security|duress)\s+code|login|pin(?:\u78bc|\u7801)?)(?![A-Za-z0-9_])|\u5bc6\u78bc|\u5bc6\u7801)",
     re.IGNORECASE,
 )
-DELIM_VALUE_RE = re.compile(r"^\s*[:\uff1a=]\s*(.+)$")
+DELIM_VALUE_RE = re.compile(r"^\s*[:\uff1a=]\s*(.*)$")
 ASCII_ADJ_VALUE_RE = re.compile(r"^(?:\s+[-\u2013\u2014]\s+|\s+(?:is\s+)?)(\S+)", re.IGNORECASE)
-CJK_ADJ_VALUE_RE = re.compile(r"^(?:\s*[-\u2013\u2014]\s*|\s*(?:is\s+|\u70ba|\u4e3a)?\s*)(\S+)", re.IGNORECASE)
+CJK_SPACE_RE = re.compile(r"^[ \t]+(.+)$")
+CJK_COPULA_RE = re.compile(r"^\s*[\u662f\u4fc2\u4e3a\u70ba\u53eb]\s*(.+)$")
+CJK_ADJ_VALUE_RE = re.compile(
+    r"^(?:\s*[-\u2013\u2014]\s*|\s*(?:is\s+|[\u662f\u4fc2\u4e3a\u70ba\u53eb])?\s*)([\x21-\x7e]+)",
+    re.IGNORECASE,
+)
+CRED_PAIR_RE = re.compile(
+    r"""^["'`]?([A-Za-z0-9._@+-]{2,})["'`]?(?:\s*[/|:]\s*|\s+-\s+)(.+)$"""
+)
+USER_PREFIX_RE = re.compile(r"(?<![A-Za-z0-9_])user(?:name)?\s+([A-Za-z0-9._@+-]+)\s+$", re.IGNORECASE)
+_USER_STOPWORDS = frozenset({"and", "or", "the", "a", "an", "to", "for", "of", "with", "no", "not"})
+_TRAILING_PUNCT = frozenset(".,;:!?)]}>\"'`")
+_LEADING_WRAP = frozenset("([{\"'`")
+_CJK_PUNCT = frozenset("\uff0c\u3002\uff1b\uff1a\uff01\uff1f\uff09\u3011\u3001\u300d\u300f\u201d\u2019")
+_ASCII_PUNCT = frozenset(".,;:!?)]}>")
 
 YAML_SPECIAL_RE = re.compile(r"""[:#\[\]{},&*!|>'"%@`]|^\s|\s$""")
 YAML_RESERVED = frozenset({"null", "~", "true", "false", "yes", "no", "on", "off"})
@@ -659,36 +673,150 @@ def _job_to_json_obj(job: JobRecord) -> dict[str, Any]:
     return obj
 
 
+def _strip_token_wrappers(token: str) -> str:
+    core = token
+    while core and core[0] in _LEADING_WRAP:
+        core = core[1:]
+    while core and core[-1] in _TRAILING_PUNCT:
+        core = core[:-1]
+    return core
+
+
+def _starts_with_ascii_secret_token(text: str) -> bool:
+    s = text.lstrip()
+    m = re.match(r"^([\x21-\x7e]+)", s)
+    if not m:
+        return False
+    raw_tok = m.group(1)
+    after = s[m.end() :]
+    at_line_end = after.strip() == ""
+    ended_at_punct = raw_tok[-1] in _TRAILING_PUNCT or (
+        bool(after) and (after[0] in _CJK_PUNCT or after[0] in _ASCII_PUNCT)
+    )
+    if not (at_line_end or ended_at_punct):
+        return False
+    core = _strip_token_wrappers(raw_tok)
+    return len(core) >= 4 and bool(re.search(r"[A-Za-z0-9]", core))
+
+
+def _starts_with_cred_pair(text: str) -> bool:
+    s = text.lstrip()
+    m = CRED_PAIR_RE.match(s)
+    if not m:
+        return False
+    rhs = m.group(2).strip()
+    if not rhs or SAFE_REF_PREFIX_RE.match(rhs):
+        return False
+    if _starts_with_ascii_secret_token(rhs):
+        return True
+    tok_match = re.match(r"^([\x21-\x7e]+)", rhs)
+    return bool(tok_match and re.search(r"\d", tok_match.group(1)))
+
+
+def _delim_val_has_secret(val: str) -> bool:
+    if not val:
+        return False
+    if _starts_with_ascii_secret_token(val):
+        return True
+    if _starts_with_cred_pair(val):
+        return True
+    if re.search(r"\d", val):
+        if re.match(r"^[\x21-\x7e]", val):
+            return True
+        if re.search(r"(?<![A-Za-z0-9])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,}(?![A-Za-z0-9])", val):
+            return True
+    return False
+
+
 def _line_has_password(line: str) -> bool:
-    cleaned = REDACTED_MARKER_RE.sub("", line)
+    cleaned = REDACTED_MARKER_RE.sub("see password manager", line)
     for match in PASSWORD_KW_RE.finditer(cleaned):
         kw = match.group(0)
+        kw_lower = kw.lower()
+        before = cleaned[: match.start()]
         rest = cleaned[match.end() :]
         if not rest:
             continue
 
+        is_old_new = kw_lower.startswith(("old", "new"))
+        is_login = kw_lower == "login"
+        is_pass = kw_lower == "pass"
+        is_cjk = kw in ("\u5bc6\u78bc", "\u5bc6\u7801")
+
         delim_match = DELIM_VALUE_RE.match(rest)
         if delim_match:
             val = delim_match.group(1).strip()
-            if SAFE_REF_RE.match(val):
+            if SAFE_REF_PREFIX_RE.match(val):
                 continue
-            if re.search(r"\d", val):
+            if is_old_new:
+                return True
+            if _delim_val_has_secret(val):
                 return True
             continue
 
-        if SAFE_REF_RE.match(rest.strip()):
+        if SAFE_REF_PREFIX_RE.match(rest.strip()):
             continue
 
-        is_cjk = kw in ("\u5bc6\u78bc", "\u5bc6\u7801")
-        adj_re = CJK_ADJ_VALUE_RE if is_cjk else ASCII_ADJ_VALUE_RE
-        adj_match = adj_re.match(rest)
+        if is_login:
+            if _starts_with_cred_pair(rest):
+                return True
+            continue
+
+        if is_cjk:
+            copula_match = CJK_COPULA_RE.match(rest)
+            if copula_match:
+                after_copula = copula_match.group(1)
+                if SAFE_REF_PREFIX_RE.match(after_copula):
+                    continue
+                if _starts_with_cred_pair(after_copula):
+                    return True
+                tok_match = re.match(r"^([\x21-\x7e]+)", after_copula)
+                if tok_match:
+                    tok = _strip_token_wrappers(tok_match.group(1))
+                    if len(tok) >= 4 and re.search(r"[A-Za-z0-9]", tok):
+                        return True
+            space_match = CJK_SPACE_RE.match(rest)
+            if space_match:
+                after_space = space_match.group(1)
+                if _starts_with_ascii_secret_token(after_space) or _starts_with_cred_pair(after_space):
+                    return True
+            adj_match = CJK_ADJ_VALUE_RE.match(rest)
+            if adj_match:
+                tok = adj_match.group(1)
+                after_tok = rest[adj_match.end() :]
+                tok_boundary = (
+                    not after_tok
+                    or after_tok[0].isspace()
+                    or after_tok[0] in _CJK_PUNCT
+                    or after_tok[0] in _ASCII_PUNCT
+                )
+                if re.search(r"\d", tok) and (len(tok) >= 4 or tok_boundary):
+                    return True
+            continue
+
+        if is_pass:
+            user_match = USER_PREFIX_RE.search(before)
+            if user_match and user_match.group(1).lower() not in _USER_STOPWORDS:
+                if _starts_with_ascii_secret_token(rest):
+                    return True
+            adj_match = ASCII_ADJ_VALUE_RE.match(rest)
+            if adj_match:
+                tok = _strip_token_wrappers(adj_match.group(1))
+                if len(tok) >= 4 and re.search(r"\d", tok):
+                    return True
+            continue
+
+        adj_match = ASCII_ADJ_VALUE_RE.match(rest)
         if adj_match:
             tok = adj_match.group(1)
-            if tok.lower() == "see" and SAFE_REF_RE.match(rest.strip()):
-                continue
             if re.search(r"\d", tok):
                 return True
     return False
+
+
+def _find_password_lines(text: str) -> list[int]:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return [idx for idx, line in enumerate(lines, start=1) if _line_has_password(line)]
 
 
 def _index_media(base_dir: Path) -> tuple[set[str], set[str]]:
@@ -1107,6 +1235,16 @@ def cmd_new(args: argparse.Namespace) -> int:
             return 2
 
     body = sys.stdin.read()
+
+    password_lines = _find_password_lines(body)
+    if password_lines:
+        for lineno in password_lines:
+            print(
+                f'error: body line {lineno}: possible password or PIN (value hidden); '
+                'put it in the password manager and write login: see "<entry name>" instead',
+                file=sys.stderr,
+            )
+        return 2
 
     fields: dict[str, Any] = {
         "type": "cctv-job",
