@@ -207,19 +207,6 @@ class TestJobsFrozenE1(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertEqual(res.stdout.strip(), "5 jobs, 0 problems")
 
-    def test_e1e_check_password_in_body_redacted(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            d = Path(tmp) / "cctv"
-            files = _create_e1_sample(d)
-            j1 = files["J1"]
-            j1.write_text(j1.read_text(encoding="utf-8") + "password: Abcd1234\n", encoding="utf-8")
-            res = _run_cli("check", "--dir", str(d))
-            self.assertEqual(res.returncode, 1)
-            self.assertIn("jobs/2026/2026-01-10-harbour-mall-acme.md:18:", res.stdout)
-            self.assertNotIn("Abcd1234", res.stdout)
-            self.assertNotIn("Abcd1234", res.stderr)
-            self.assertIn("5 jobs, 1 problem", res.stdout)
-
     def test_e1f_new_twice_canonical_and_suffix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp) / "cctv"
@@ -665,44 +652,6 @@ class TestJobsEdgeCases(unittest.TestCase):
             self.assertEqual(chk.returncode, 1)
             self.assertIn("jobs/2026/2026-02-28-broken.md:1:", chk.stdout)
 
-    def test_password_variants_and_safe_exclusions(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            d = Path(tmp) / "cctv"
-            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
-            _write_file(
-                d / "jobs/2026/2026-01-10-pier-9.md",
-                _make_job_text(
-                    date="2026-01-10",
-                    site="Pier 9",
-                    client="null",
-                    body=(
-                        'login: see "Pier 9 NVR"\n'
-                        'password: see "Pier 9 NVR"\n'
-                        "[password removed, see password manager]\n"
-                        "Reset NVR password on camera 3.\n"
-                        "8-pin connector replaced.\n"
-                    ),
-                ),
-            )
-            self.assertEqual(_run_cli("check", "--dir", str(d)).returncode, 0)
-
-            leaks = [
-                ("PIN 0482", "0482"),
-                ("master code: 9988", "9988"),
-                ("pw=Secret77", "Secret77"),
-                ("passcode - 4321", "4321"),
-                ("\u5bc6\u78bc\uff1a123456", "123456"),
-                ("\u5bc6\u78018888", "8888"),
-                ("passwd: root99", "root99"),
-            ]
-            for line, secret in leaks:
-                _write_file(d / "sites/pier-9.md", f"# Pier 9\n\n{line}\n")
-                chk = _run_cli("check", "--dir", str(d))
-                self.assertEqual(chk.returncode, 1, f"expected failure for {line!r}")
-                self.assertIn("sites/pier-9.md:3:", chk.stdout)
-                self.assertNotIn(secret, chk.stdout)
-                self.assertNotIn(secret, chk.stderr)
-
     def test_list_filters_client_status_dates_and_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp) / "cctv"
@@ -853,12 +802,11 @@ class TestJobsEdgeCases(unittest.TestCase):
         cjk_slug = jobs.slugify("\u6d77\u6e2f\u4e2d\u5fc3")
         self.assertTrue(cjk_slug.isascii() and len(cjk_slug) > 0)
 
-    def test_new_rejects_password_before_writing_anything(self) -> None:
+    def test_passwords_allowed_in_job_and_site_notes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp) / "cctv"
             _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
-            before = sorted(p.relative_to(d).as_posix() for p in d.rglob("*"))
-            body = "Checked NVR channels 1-8.\npassword: swordfish\nDone.\n"
+            body = "NVR password: swordfish1\nPIN code: 0482\n"
             res = _run_cli(
                 "new",
                 "--dir",
@@ -871,165 +819,21 @@ class TestJobsEdgeCases(unittest.TestCase):
                 "Acme",
                 stdin_text=body,
             )
-            self.assertEqual(res.returncode, 2)
-            self.assertEqual(res.stdout, "")
-            self.assertIn("2", res.stderr)
-            self.assertIn("password manager", res.stderr.lower())
-            self.assertIn('login: see "<entry name>"', res.stderr)
-            self.assertNotIn("swordfish", res.stderr)
-            self.assertNotIn("swordfish", res.stdout)
-            self.assertFalse((d / "jobs").exists())
-            self.assertFalse((d / "jobs" / "2026").exists())
-            after = sorted(p.relative_to(d).as_posix() for p in d.rglob("*"))
-            self.assertEqual(before, after)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            rel_path = res.stdout.strip()
+            self.assertEqual(rel_path, "jobs/2026/2026-06-10-harbour-mall-acme.md")
+            saved_text = (d / rel_path).read_text(encoding="utf-8")
+            parsed = jobs.parse_front_matter(saved_text)
+            self.assertEqual(parsed.body.lstrip("\n"), body)
 
-    def test_new_rejects_multiple_password_lines_and_allows_clean_body(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            d = Path(tmp) / "cctv"
-            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
-            bad_body = (
-                "Line 1 ok\n"
-                "login: admin / swordfish\n"
-                "Line 3 ok\n"
-                "user admin pass swordfish1\n"
-            )
-            bad = _run_cli(
-                "new",
-                "--dir",
-                str(d),
-                "--date",
-                "2026-06-11",
-                "--site",
-                "Pier 9",
-                stdin_text=bad_body,
-            )
-            self.assertEqual(bad.returncode, 2)
-            self.assertIn("line 2", bad.stderr.lower())
-            self.assertIn("line 4", bad.stderr.lower())
-            self.assertIn('login: see "<entry name>"', bad.stderr)
-            self.assertNotIn("swordfish", bad.stderr)
-            self.assertNotIn("swordfish1", bad.stderr)
-            self.assertFalse((d / "jobs").exists())
-
-            clean_body = (
-                'login: see "Harbour Mall NVR"\n'
-                "reset NVR password on camera 3\n"
-                "password changed by the manager\n"
-                "[password removed, see password manager]\n"
-                "8-pin connector\n"
-                "add user and password in both Main and remote\n"
-                "\u5bc6\u78bc\u5df2\u7531\u7d93\u7406\u66f4\u6539\n"
-            )
-            ok = _run_cli(
-                "new",
-                "--dir",
-                str(d),
-                "--date",
-                "2026-06-11",
-                "--site",
-                "Harbour Mall",
-                stdin_text=clean_body,
-            )
-            self.assertEqual(ok.returncode, 0, ok.stderr)
-            self.assertEqual(ok.stdout.strip(), "jobs/2026/2026-06-11-harbour-mall.md")
-            self.assertEqual(_run_cli("check", "--dir", str(d)).returncode, 0)
-
-    def test_password_scanner_non_digit_and_structured_hits(self) -> None:
-        hit_cases = [
-            ("password: swordfish", "swordfish"),
-            ("password\uff1aswordfish", "swordfish"),
-            ("password=swordfish", "swordfish"),
-            ("password: swordfish.", "swordfish"),
-            ("password: swordfish, changed today", "swordfish"),
-            ("(password: swordfish)", "swordfish"),
-            ("password: swordfish\uff0c\u5df2\u66f4\u65b0", "swordfish"),
-            ("\u5bc6\u78bc swordfish", "swordfish"),
-            ("\u5bc6\u7801 swordfish", "swordfish"),
-            ("\u5bc6\u78bc swordfish.", "swordfish"),
-            ("\u5bc6\u7801 swordfish, ok", "swordfish"),
-            ("\u5bc6\u78bc\uff1aswordfish", "swordfish"),
-            ("\u5bc6\u7801=swordfish", "swordfish"),
-            ("old password: swordfish", "swordfish"),
-            ("new password: hunter", "hunter"),
-            ("old password:", None),
-            ("new password:", None),
-            ("login: admin / swordfish", "swordfish"),
-            ("login: admin/swordfish", "swordfish"),
-            ("user admin pass swordfish1", "swordfish1"),
-            ("user admin pass swordfish", "swordfish"),
-            ("pass: swordfish", "swordfish"),
-            ("old password: `[password removed, see password manager]` new password: swordfish", "swordfish"),
-            ("\u5bc6\u78bc\u662f hello1234", "hello1234"),
-            ("\u5bc6\u7801\u662f hello1234", "hello1234"),
-            ("\u5bc6\u78bc\u4fc2swordfish", "swordfish"),
-            ("\u5bc6\u7801\u4fc2swordfish", "swordfish"),
-            ("\u5bc6\u7801\u4e3aswordfish", "swordfish"),
-            ("\u5bc6\u78bc\u70ba swordfish", "swordfish"),
-            ("\u5bc6\u78bc \u53eb swordfish", "swordfish"),
-            ("installer code 5555", "5555"),
-            ("alarm code: 4821", "4821"),
-            ("user code 1234", "1234"),
-            ("access code: 9876", "9876"),
-            ("door code 2468", "2468"),
-            ("security code: 7788", "7788"),
-            ("duress code 4321", "4321"),
-        ]
-        with tempfile.TemporaryDirectory() as tmp:
-            d = Path(tmp) / "cctv"
-            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
-            for line, secret in hit_cases:
-                with self.subTest(line=line):
-                    self.assertTrue(jobs._line_has_password(line), f"expected hit for {line!r}")
-                    _write_file(d / "sites/harbour-mall.md", f"# Harbour Mall\n\n{line}\n")
-                    chk = _run_cli("check", "--dir", str(d))
-                    self.assertEqual(chk.returncode, 1, f"expected check failure for {line!r}")
-                    self.assertIn("sites/harbour-mall.md:3:", chk.stdout)
-                    if secret is not None:
-                        self.assertNotIn(secret, chk.stdout)
-                        self.assertNotIn(secret, chk.stderr)
-
-    def test_password_scanner_clean_lines(self) -> None:
-        clean_lines = [
-            "reset NVR password on camera 3",
-            "password changed by the manager",
-            'login: see "Harbour Mall NVR"',
-            "[password removed, see password manager]",
-            "8-pin connector",
-            "add user and password in both Main and remote",
-            "\u5bc6\u78bc\u5df2\u7531\u7d93\u7406\u66f4\u6539",
-            "\u5bc6\u78bc \u5df2\u7531\u7d93\u7406\u66f4\u6539",
-            "\u5bc6\u7801\uff1a\u5ba2\u6237\u5df2\u4fee\u6539",
-            "\u5bc6\u7801\u5df2\u7ecf\u57283\u53f7\u955c\u5934\u91cd\u7f6e",
-            'old password: see "Harbour Mall NVR"',
-            "old password: [password removed, see password manager]",
-            "new password: [password removed, see password manager]",
-            "password: changed by the manager",
-            "password: abc",
-            "password: abc.",
-            "pass 3 cables through conduit",
-            "login to camera 3 failed",
-            "old password: `[password removed, see password manager]`",
-            'new password: "[password removed, see password manager]"',
-            "password `[password removed, see password manager]`",
-            "\u5bc6\u78bc `[password removed, see password manager]`",
-            'login: `see "Harbour Mall NVR"`',
-            'login: `see "Pier 9 NVR"`',
-            "\u5bc6\u78bc\u4fc2\u7d93\u7406\u6539\u5497",
-            "\u5bc6\u7801\u4fc2 \u7531\u5ba2\u6237\u4fdd\u7ba1",
-            "use the installer code to look it up",
-            "master code, \u7528 installer code \u67e5\u770b",
-            "changed the alarm code",
-            "error code 5555",
-        ]
-        with tempfile.TemporaryDirectory() as tmp:
-            d = Path(tmp) / "cctv"
-            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
-            for line in clean_lines:
-                with self.subTest(line=line):
-                    self.assertFalse(jobs._line_has_password(line), f"expected clean for {line!r}")
-            _write_file(d / "sites/harbour-mall.md", "# Harbour Mall\n\n" + "\n".join(clean_lines) + "\n")
             chk = _run_cli("check", "--dir", str(d))
             self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+            self.assertEqual(chk.stdout.strip(), "1 job, 0 problems")
+
+            _write_file(d / "sites/harbour-mall.md", f"# Harbour Mall\n\n{body}")
+            chk_site = _run_cli("check", "--dir", str(d))
+            self.assertEqual(chk_site.returncode, 0, chk_site.stdout + chk_site.stderr)
+            self.assertEqual(chk_site.stdout.strip(), "1 job, 0 problems")
 
 
 class TestFinalReviewFixes(unittest.TestCase):
@@ -1237,76 +1041,6 @@ class TestFinalReviewFixes(unittest.TestCase):
             chk = _run_cli("check", "--dir", str(d))
             self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
             self.assertEqual(chk.stdout.strip(), "1 job, 0 problems")
-
-    def test_fix5_password_new_patterns_and_clean_cases(self) -> None:
-        new_hits = [
-            ("PIN code: 0482", "0482"),
-            ("pin code 1234", "1234"),
-            ("PIN code is 9876", "9876"),
-            ("pin no: 456", "456"),
-            ("pin no. 1234", "1234"),
-            ("pin no is 789", "789"),
-            ("PIN: 123", "123"),
-            ("PIN is 321", "321"),
-            ("password: swordfish (main NVR)", "swordfish"),
-            ("password: swordfish for NVR", "swordfish"),
-            ("password is swordfish", "swordfish"),
-            ("password was swordfish", "swordfish"),
-            ("password - swordfish", "swordfish"),
-            ("login: admin swordfish", "swordfish"),
-            ("login: sa swordfish", "swordfish"),
-            ("NVR pw: abcde (changed)", "abcde"),
-        ]
-        clean_cases = [
-            "password changed by the manager",
-            "password: changed by the manager",
-            "password is unknown",
-            "password was reset by customer",
-            "password - not needed",
-            "login: admin changed",
-            'login: see "Harbour Mall NVR"',
-            "8-pin connector",
-            "PIN code: changed",
-            "PIN: 12",
-        ]
-        with tempfile.TemporaryDirectory() as tmp:
-            d = Path(tmp) / "cctv"
-            _write_file(d / "names.json", json.dumps(SAMPLE_NAMES))
-            for line, secret in new_hits:
-                with self.subTest(hit=line):
-                    res = _run_cli(
-                        "new",
-                        "--dir",
-                        str(d),
-                        "--date",
-                        "2026-03-05",
-                        "--site",
-                        "Pier 9",
-                        stdin_text=line + "\n",
-                    )
-                    self.assertEqual(res.returncode, 2, f"expected new to reject {line!r}")
-                    self.assertNotIn(secret, res.stderr)
-                    self.assertNotIn(secret, res.stdout)
-
-                    _write_file(d / "sites/pier-9.md", f"# Pier 9\n\n{line}\n")
-                    chk = _run_cli("check", "--dir", str(d))
-                    self.assertEqual(chk.returncode, 1, f"expected check to flag {line!r}")
-                    self.assertNotIn(secret, chk.stdout)
-
-            _write_file(d / "sites/pier-9.md", "# Pier 9\n\n" + "\n".join(clean_cases) + "\n")
-            ok = _run_cli(
-                "new",
-                "--dir",
-                str(d),
-                "--date",
-                "2026-03-05",
-                "--site",
-                "Pier 9",
-                stdin_text="\n".join(clean_cases) + "\n",
-            )
-            self.assertEqual(ok.returncode, 0, ok.stderr)
-            chk = _run_cli("check", "--dir", str(d))
-            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
 
     def test_fix6_paid_requires_paid_on_except_imported_notion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

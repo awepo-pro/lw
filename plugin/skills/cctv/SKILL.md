@@ -4,21 +4,21 @@ description: >-
   Log, search, update and review CCTV technician jobs and site notes inside the user's lw (llmwiki) Obsidian vault
   under notes/cctv/. Use when the user says "new job: ...", "log a CCTV job", "what did I do at X", "jobs at X",
   "which jobs are unpaid", "what is unpaid", "mark that job paid", "update job status", or "note for this shop: ...".
-  Totals and checks come from scripts/jobs.py; never add amounts yourself and never save passwords. Works in any
-  agent with a shell (Claude Code, Codex, Antigravity).
+  Totals and checks come from scripts/jobs.py; never add amounts yourself. Works in any agent with a shell (Claude
+  Code, Codex, Antigravity).
 ---
 
 # lw:cctv: CCTV job log and site notes
 
 Jobs and site notes live inside the Obsidian vault under `notes/cctv/`, outside the curated wiki (`notes/` is ignored
 by `lw search` and `lw lint`). `scripts/jobs.py` creates notes, filters them, totals amounts in MOP, and checks for
-bad fields, missing media, and leaked passwords.
+bad fields and missing media.
 
 ## Rules you must not break
 
-1. **Never save a password, PIN, passcode or master code in the vault.** The vault syncs to every device and git keeps
-   old versions forever. Write `login: see "<entry name>"` instead. If the user dictates a password, do not save it
-   and tell them why (`jobs.py new` also refuses a body that looks like it holds a password).
+1. **Passwords may be saved, in the user's own words.** The user decided this on 2026-12-20. Write them only in the job
+   or site note, never in another file, a commit message, a log or a web request, and repeat one in chat only when the
+   user asks for it.
 2. **Keep the user's own words in the body.** Do not rewrite or summarise what they dictated.
 3. **Totals come from `jobs.py`, never from you.** Never add or count money in your head.
 4. **Ask only for a missing date, site or client; never guess an amount.** Leave `--amount` out when the price is not
@@ -48,7 +48,7 @@ Use the newest one as `LW`. Vault path (`VAULT`): the user names it, or `LW conf
 - `notes/cctv/jobs/<YYYY>/<stem>.md` — one file per job; `stem` = `<date>-<site-slug>[-<client-slug>]` (`-2`, `-3` if
   taken; `unknown-site` if `--no-site`). Front matter fields: `type`, `date`, `end`, `time`, `site`, `client`, `kind`,
   `amount`, `currency`, `status`, `paid_on`, `check`, `notion`.
-- `notes/cctv/sites/<slug>.md` — standing notes for a shop/site (NVR location, cabling, `login: see "..."`).
+- `notes/cctv/sites/<slug>.md` — standing notes for a shop/site (NVR location, cabling).
 - `notes/cctv/media/<YYYY>/<stem>-NN.jpg` — photos and small attachments embedded with `![[<stem>-01.jpg]]`.
 
 ## Job 1: add a job
@@ -67,9 +67,6 @@ python3 "$SKILL/scripts/jobs.py" check --dir "$D"
 
 Useful flags: `--end YYYY-MM-DD`, `--time "09:00-11:00"`, `--no-site`, `--kind project`, `--status pending|partial|paid|cancelled`, `--paid-on YYYY-MM-DD`.
 `jobs.py new` prints the new vault-relative path (`jobs/2026/2026-03-05-harbour-mall-acme.md`) and never overwrites.
-It scans the body before writing and refuses (exit 2) if any line looks like it holds a password.
-
-Look at each photo and video first; if a password is readable in it, do not store it.
 
 **Photos:** resize outside the vault to at most 2000 px and strip metadata (including GPS), name `<stem>-NN.jpg`, move
 into `media/<YYYY>/`, and embed `![[<stem>-01.jpg]]` in the job body:
@@ -125,7 +122,7 @@ without an amount. Quote those numbers directly.
 
 Standing facts about a shop live in `notes/cctv/sites/<slug>.md` (same lowercase ASCII slug as in job stems, e.g.
 `notes/cctv/sites/harbour-mall.md`). Confirm the site is in `names.json`, append the user's note in their own words,
-never write passwords (use `login: see "Harbour Mall NVR"`), and run `jobs.py check --dir "$D"`.
+and run `jobs.py check --dir "$D"`.
 
 ## First-time setup
 
