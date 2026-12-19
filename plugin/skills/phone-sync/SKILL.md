@@ -1,12 +1,12 @@
 ---
-name: lw-phone-sync
+name: phone-sync
 description: >-
   Teach and maintain phone sync for the user's lw vault using lw hub and Obsidian over Tailscale. Use when the user says
   "set up phone sync", "sync my phone", "my phone isn't syncing", "lw hub", "check my hub", "any conflicts?",
   "approve my phone", or "phone sync status". Works in any agent with a shell (Claude Code, Codex, Antigravity).
 ---
 
-# lw-phone-sync — teach and maintain phone sync over Tailscale
+# lw:phone-sync — teach and maintain phone sync over Tailscale
 
 `lw hub` provides built-in phone synchronization for `lw` vaults over your private Tailscale network (tailnet).
 Obsidian on your phone uses the "lw sync" plugin to talk HTTPS to an always-on host running `lw hub serve`.
@@ -142,4 +142,4 @@ When concurrent edits occur on the phone and another device, the version reachin
 | Phone shows `"lw: hub error (unauthorized)"` | Tailscale login name is not listed in `[hub] users` | Run `tailscale status` on hub host to check your login name. Add it to `users = [...]` under `[hub]` in `~/.config/lw/config.toml` and restart `lw-hub.service`. |
 | A PC does not show a phone note yet | The PC has not run `lw sync`, or phone changes are pending | Run `lw sync` on the PC. On phone, ensure Obsidian is open to trigger sync (within 30 s) or use command palette `lw: Sync now`. |
 | Note title created as `name.md.md` | Obsidian appends `.md` extension automatically to titles | Rename the note in Obsidian and leave `.md` out of the title; Obsidian adds it. |
-| Daily note appears at vault root | Obsidian Daily Notes plugin defaults to root folder | It syncs, but it is a note, not a ledger entry: do not move it into `ledger/`. Record an expense as a Grammar v1 line (`(amt:: ...)`) in `ledger/YYYY/MM/YYYY-MM-DD.md`. To stop daily notes landing at the root, set Obsidian > Daily notes > New file location (e.g. `notes`); the `lw-notes-sync` skill moves root notes into `notes/` on a PC. |
+| Daily note appears at vault root | Obsidian Daily Notes plugin defaults to root folder | It syncs, but it is a note, not a ledger entry: do not move it into `ledger/`. Record an expense as a Grammar v1 line (`(amt:: ...)`) in `ledger/YYYY/MM/YYYY-MM-DD.md`. To stop daily notes landing at the root, set Obsidian > Daily notes > New file location (e.g. `notes`); the `lw:notes-sync` skill moves root notes into `notes/` on a PC. |

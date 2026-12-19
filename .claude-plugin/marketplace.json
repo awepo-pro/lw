@@ -1,0 +1,8 @@
+{
+  "name": "lw",
+  "owner": { "name": "awepo-pro" },
+  "metadata": { "description": "Agent skills for lw (llmwiki)." },
+  "plugins": [
+    { "name": "lw", "source": "./plugin", "description": "Work with an lw vault: ingest, search, review, sync, bookkeeping." }
+  ]
+}

@@ -1,12 +1,12 @@
 ---
-name: lw-finance-review
+name: finance-review
 description: Build the weekly or monthly finance review of an lw (llmwiki) vault as an interactive web page (money-flow diagram, budget against actual, spending pace, biggest items, transactions) from bookkeeping.md and the budget plan in ledger/plan.json. Use when the user says "review my spending", "weekly review", "monthly review", "finance review", "how did I spend this week/month", "build my finance report", "open my spending report", or asks what tags to use or how to write expenses so the report stays correct. Totals are computed by a script and checked against `lw ledger sum`; you never add numbers yourself. Works in any agent with a shell (Claude Code, Codex, Antigravity).
 ---
 
-# lw-finance-review: the weekly / monthly review page
+# lw:finance-review: the weekly / monthly review page
 
 The user records expenses in day notes; `lw ledger collect` gathers them into `bookkeeping.md` (see the
-`lw-bookkeeping` skill). This skill turns that ledger plus the user's budget plan into one interactive HTML page
+`lw:bookkeeping` skill). This skill turns that ledger plus the user's budget plan into one interactive HTML page
 and a short spoken-style review.
 
 Three files do the work:
@@ -52,7 +52,7 @@ LW ledger check --vault V
 ```
 
 - If the dry run lists notes it `would collect` or that are `waiting`, the ledger is behind. Follow the
-  `lw-bookkeeping` skill first (or tell the user), then come back.
+  `lw:bookkeeping` skill first (or tell the user), then come back.
 - Today's note is skipped by default. For a review that should include today, collect with `--include-today`
   only if the user asked for it.
 - `check` must print `ok`. If not, stop: report each line and its fix from `RULES.md` section 4.

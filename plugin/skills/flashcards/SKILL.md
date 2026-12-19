@@ -1,5 +1,5 @@
 ---
-name: lw-flashcards
+name: flashcards
 description: >-
   Make flashcards for a quick morning revision from what the user studied yesterday in their lw (llmwiki) vault:
   notes they wrote or edited (ingested or not) and wiki pages that were added or updated. Use when the user says
@@ -9,7 +9,7 @@ description: >-
   Antigravity, Grok).
 ---
 
-# lw-flashcards: yesterday's vault changes as flashcards
+# lw:flashcards: yesterday's vault changes as flashcards
 
 The user studies in the evening and revises the next morning. Your job: find what changed in the vault on the study
 day, turn the new material into 10 to 25 short question/answer cards, save them, and show them. The user should be

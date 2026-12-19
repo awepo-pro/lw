@@ -1,0 +1,5 @@
+{
+  "name": "lw",
+  "description": "Work with an lw vault: ingest, search, review, sync, bookkeeping.",
+  "author": { "name": "awepo-pro" }
+}

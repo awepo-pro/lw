@@ -1,4 +1,4 @@
-> Part of the **lw-ingest-router** skill (`../SKILL.md` decides when this guide applies). Route: the
+> Part of the **lw:ingest** skill (`../SKILL.md` decides when this guide applies). Route: the
 > user's own notes; this guide commits by itself and tidies the originals away.
 
 # lw-notes-ingest: hand-written Obsidian notes (with images) into the wiki
@@ -99,7 +99,7 @@ LW config | grep -E '^vault\.path'
 ```
 
 `V` below is that path written out absolutely (or the vault the user named; then pass `--vault V` to every `LW`
-command). `SKILL_DIR` is the folder holding this GUIDE.md: `<lw-ingest-router>/lw-notes-ingest` (resolve the skill's symlink
+command). `SKILL_DIR` is the folder holding this GUIDE.md: `<ingest-skill-folder>/lw-notes-ingest` (resolve the skill's symlink
 with `readlink -f`), where `notes_preflight.py`, `safe_move.py` and `summary-template.html` live.
 
 ## Step 1: make sure no other changeset is open
@@ -237,7 +237,7 @@ python3 -I SKILL_DIR/notes_preflight.py V "V/notes/<note 1>.md" "V/notes/<note 2
 | `FIX  title: <file name>` | lw would name the raw file and its assets after a section heading | add that `title:` line yourself (below), without asking, then rerun the preflight |
 | `ASK  title will be … never closed` | the note opens a `---` frontmatter it never closes, so lw ignores any `title:` in it | report it; skip the note |
 | `ASK  stub: N words` | a near-empty note (`Testing`, `dlsite`) | skip it unless the user named it; a stub makes no wiki page worth reviewing |
-| `ASK  … not on this PC` | the image is still on the device that pasted it | skip the note until it syncs (`lw sync`, or the `lw-notes-sync` skill on that device) |
+| `ASK  … not on this PC` | the image is still on the device that pasted it | skip the note until it syncs (`lw sync`, or the `lw:notes-sync` skill on that device) |
 | `ASK  … .heic` (etc.) | lw does not copy that format | ask: the user converts it to PNG/JPG in place, or accepts losing that image |
 | `ASK  … several folders` / `copies` / path embed / non-image | moving would break another note, or lw cannot resolve it | report it; skip the note |
 
@@ -423,7 +423,7 @@ user confirms it with a manual `lw sync`; mention that if this run moved more th
 ## Step 8: write the revision summary
 
 Fill the template `SKILL_DIR/summary-template.html` into **one** file per run, outside the vault (a new file inside
-it would be synced, and `lw-notes-sync` flags unknown files):
+it would be synced, and `lw:notes-sync` flags unknown files):
 
 ```bash
 mkdir -p "$HOME/lw-revision"

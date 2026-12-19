@@ -1,4 +1,4 @@
-> Part of the **lw-ingest-router** skill (`../SKILL.md` decides when this guide applies). Route: an
+> Part of the **lw:ingest** skill (`../SKILL.md` decides when this guide applies). Route: an
 > outside source; the user reviews and commits.
 
 # lw-ingest — curate an lw ingest yourself
@@ -131,7 +131,7 @@ where it was (a download left in `~/Downloads`, for instance). Move each one int
 
 ```bash
 V="$(LW config | sed -n 's/^vault\.path *= *//p' | sed 's/ *([^)]*)$//')"   # or the vault the user named
-python3 -I <lw-ingest-router>/lw-notes-ingest/safe_move.py "<original>" "$V/.trash/lw-ingest/<YYYY-MM-DD>/"
+python3 -I <ingest-skill-folder>/lw-notes-ingest/safe_move.py "<original>" "$V/.trash/lw-ingest/<YYYY-MM-DD>/"
 ```
 
 - `<original>` is each path the brief lists as `original source:`, plus each input it reported as

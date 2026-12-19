@@ -1,5 +1,5 @@
 ---
-name: lw-ask
+name: ask
 description: >-
   Answer questions from the user's lw (llmwiki) vault using your own model — lw calls no model and needs no API key.
   Use when the user says "ask my wiki/vault …", "what does my vault/notes say about …", "lw query …", "search my lw notes for …",
@@ -7,7 +7,7 @@ description: >-
   answer. Works in any agent with a shell (Claude Code, Codex, Antigravity).
 ---
 
-# lw-ask — answer questions from an lw vault yourself
+# lw:ask — answer questions from an lw vault yourself
 
 lw compiles immutable sources into a cross-linked markdown wiki where every claim cites its source. When lw's own
 model is unavailable (e.g. provider access error or no configured key), or when answering directly from within an agent

@@ -1,5 +1,5 @@
 ---
-name: lw-bookkeeping
+name: bookkeeping
 description: >-
   Collect daily bookkeeping notes, process receipts, and summarise expenses into the central ledger of an lw (llmwiki) vault.
   Use when the user says "collect my bookkeeping", "summarise my day notes", "read my receipts", "process my receipts",
@@ -7,7 +7,7 @@ description: >-
   into storage, and runs reports. Works in any agent with a shell and multimodal capabilities.
 ---
 
-# lw-bookkeeping: summarise daily expense notes and receipts into the central ledger
+# lw:bookkeeping: summarise daily expense notes and receipts into the central ledger
 
 The user writes daily expense notes (`YYYY-MM-DD.md`) at the vault root or in `ledger/`, containing daily amounts, notes, and pasted receipt images. lw handles parsing, archiving, and reporting deterministically, while you assist by reading receipt photos that have no typed amount.
 
@@ -137,4 +137,4 @@ Provide a short summary:
 - **Summary**: present the output from `lw ledger report`.
 
 If the user wants a review of the week or month (budget against actual, where the money went, an interactive
-page), that is the `lw-finance-review` skill, not this one.
+page), that is the `lw:finance-review` skill, not this one.

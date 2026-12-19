@@ -1,24 +1,24 @@
 ---
-name: lw-ingest-router
+name: ingest
 description: >-
-  The one way to put anything into the user's lw (llmwiki) vault: decides per input which of three routes it takes,
-  then follows that route's guide in this folder. The user's own notes (Obsidian notes with pasted images, notes in
-  the vault) go through lw-notes-ingest/GUIDE.md (preflight, ingest, commit, tidy originals into .trash/, revision
-  page); a chat export the note links to rides along as its companion into raw/articles/, with a link injected next
-  to its URL in the note. Outside sources (PDF, article, paper, URL, HTML text, a finished markdown document, a
-  folder of them, recompile raw/…) go through lw-ingest/GUIDE.md (you stage pages; the user reviews and commits). An
-  HTML page kept as it is goes to `lw storage add`; a folder that holds a web page and its images goes to the
-  lw-ingest-folder skill. Handles a mixed list in one request, one changeset at a time.
+  The one way to put anything into the user's lw (llmwiki) vault: picks a route for each input and follows that
+  route's guide in this folder. The user's own notes (Obsidian notes, pasted images) are committed by this skill.
+  Outside sources (PDF, article, paper, URL, HTML text, markdown document, a folder of them, recompile raw/…) are
+  staged for the user to review and commit. An HTML page kept as it is goes to `lw storage add`. A web page that
+  comes as a folder (index.html with img/, css/ or js/: a downloaded Claude artifact, an unpacked .zip, a browser
+  "Save page as") is first packed into one HTML file so its pictures survive.
   Use when the user says "ingest X", "ingest my notes", "ingest note X", "add this paper/article to my wiki/vault",
   "lw ingest X", "compile X into wiki pages", "recompile raw/…", "my notes have images, ingest them", "store/save
-  this html in my vault", "route these into my vault", "which skill/command should ingest this", or "use
-  lw-ingest-router". Works in any agent with a shell (Claude Code, Codex, Antigravity).
+  this html in my vault", "ingest this artifact folder", "ingest this saved page with its images", "the images are
+  missing from the page I ingested", "route these into my vault", "which skill/command should ingest this", or when
+  lw prints "skipped …png: unsupported type". Works in any agent with a shell (Claude Code, Codex, Antigravity).
 ---
 
-# lw-ingest-router: pick the right ingest for each input
+# lw:ingest: pick the right ingest for each input
 
-This one skill holds both ingest procedures, as guides in its own folder. There are three ways into an lw vault, and
-each input needs exactly one of them:
+This one skill holds every ingest procedure, as guides in its own folder. A web page that comes as a folder
+has one extra guide, `folder/GUIDE.md`, which packs it first and then takes the source or the store route.
+There are three ways into an lw vault, and each input needs exactly one of them:
 
 | Route | What it does | Who commits |
 |---|---|---|
@@ -41,7 +41,7 @@ those guides' own procedures write.
 As in the source guide's Step 0: `LW` is the absolute path of the newest lw (v2.61.0 or later), `V` the vault from
 `LW config | grep -E '^vault\.path'` (or the vault the user named, with `--vault V`). `ROUTER` is this skill's
 folder (`readlink -f` of this SKILL.md, one level up). The guides are `ROUTER/lw-notes-ingest/GUIDE.md` (its
-`SKILL_DIR` is `ROUTER/lw-notes-ingest`) and `ROUTER/lw-ingest/GUIDE.md`. Read a guide in full before you follow it.
+`SKILL_DIR` is `ROUTER/lw-notes-ingest`), `ROUTER/lw-ingest/GUIDE.md` and `ROUTER/folder/GUIDE.md`. Read a guide in full before you follow it.
 
 ## Step 1: list the inputs
 
@@ -50,8 +50,8 @@ Split the request into inputs as the notes guide's Step 2 does (commas and new l
 ("only chapter 3", "tag it cuda") with the input it is about.
 
 Not an ingest at all, so hand it to its own skill and leave it out of the plan: a question about the vault
-(`lw-ask`), finding something (`lw-search`), receipts or day notes about money (`lw-bookkeeping`), syncing
-unfinished notes without ingesting them (`lw-notes-sync`).
+(`lw:ask`), finding something (`lw:search`), receipts or day notes about money (`lw:bookkeeping`), syncing
+unfinished notes without ingesting them (`lw:notes-sync`).
 
 ## Step 2: route each input
 
@@ -60,7 +60,7 @@ matches:
 
 | # | The input is | Route |
 |---|---|---|
-| 0 | a **folder that holds an `.html` file**, or an `.html` that uses files beside it (`python3 -I ROUTER/../lw-ingest-folder/scripts/page_folder.py check "<input>"` does not say `SINGLE` or `NOT-PAGE`) | **the `lw-ingest-folder` skill** (`ROUTER/../lw-ingest-folder/SKILL.md`). lw skips the pictures of such a folder without an error, and the text is then refused as a duplicate, so the folder must never go to the source route directly |
+| 0 | a **folder that holds an `.html` file**, or an `.html` that uses files beside it (`python3 -I ROUTER/folder/scripts/page_folder.py check "<input>"` does not say `SINGLE` or `NOT-PAGE`) | **folder** (`ROUTER/folder/GUIDE.md`). lw skips the pictures of such a folder without an error, and the text is then refused as a duplicate, so the folder must never go to the source route directly |
 | 1 | a URL, a PDF, a folder of sources (no `.html` in it), plain text, or `recompile raw/…` | source |
 | 2 | an `.html` / `.htm` file | **store**, unless rule 3 applies |
 | 3 | an `.html` file the user explicitly wants **read into the wiki** ("ingest the article in this page") | source, only if its text survives: `LW ingest --dry-run "<file>" --vault V` must report a size close to the page's visible text, not ~1 KB for a large file. A page that draws its content with JavaScript fails this: tell the user, store it instead, and ask for the text as markdown |
@@ -99,7 +99,7 @@ for each route, and why. Otherwise run it, in this order, without waiting for a 
    Step 1. Both ingest routes join an open changeset, so two unrelated ingests would be reviewed as one.
 2. **Store** every store input: follow the notes guide's **Step 2c** for each one (`lw storage add`, the sha256
    check, then the original to `.trash/` with `safe_move.py`). No changeset is involved, so this goes first.
-   **Page folders** that the `lw-ingest-folder` skill only stores go here too; one that it ingests or recompiles ends
+   **Page folders** that the folder guide only stores go here too; one that it ingests or recompiles ends
    with an open changeset, so it runs last, alone, after the notes and instead of a source batch in the same request
    (ask the user to commit before the next one).
 3. **Notes** with all its inputs, companion chats included, in one run (it batches by 10 itself; a companion goes

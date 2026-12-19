@@ -1,5 +1,5 @@
 ---
-name: lw-search
+name: search
 description: >-
   Find information anywhere in the user's lw (llmwiki) vault: compiled wiki pages, raw sources, hand-written
   Obsidian notes in notes/, day notes, the bookkeeping ledger and budget plan, stored files, and what changed when.
@@ -7,11 +7,11 @@ description: >-
   "find X in my vault", "do I have notes on X", "where did I write about X", "what do I know about X", "did I
   already ingest X", "what did I spend on X", "which pages changed this week", "search everything for X". It is a
   read-only map: which folder holds what, which command searches it, and how much to trust each hit. For a
-  synthesized, cited answer from the wiki hand off to lw-ask; for a spending review hand off to lw-finance-review.
+  synthesized, cited answer from the wiki hand off to lw:ask; for a spending review hand off to lw:finance-review.
   Works in any agent with a shell (Claude Code, Codex, Antigravity).
 ---
 
-# lw-search: find anything in an lw vault
+# lw:search: find anything in an lw vault
 
 An lw vault is several stores under one folder, and **no single command searches all of them**. `lw search` only
 sees committed wiki pages: it will not find a topic the user has only written about in `notes/`, or a purchase in
@@ -67,7 +67,7 @@ Every `lw` command uses that vault by default; pass `--vault <path>` to search a
 | You are looking for | It lives in | Search it with |
 |---|---|---|
 | What the user **knows** about a topic (curated) | `wiki/{concepts,entities,comparisons,queries,summaries}/` | `lw search`, `lw show` (Recipe A) |
-| A **cited answer** to a real question | wiki + raw | hand off to the **lw-ask** skill |
+| A **cited answer** to a real question | wiki + raw | hand off to the **lw:ask** skill |
 | The **original text** of an article / paper / transcript | `raw/{articles,papers,transcripts,notes}/*.md` | `raw.list`, `raw.get`, rg (Recipe B) |
 | Something the user **wrote by hand** in Obsidian | `notes/*.md` | `lw note list`, rg (Recipe C) |
 | **Whether X was already ingested** | `raw/` + `index.md` | Recipe B, then Recipe A |
@@ -148,9 +148,9 @@ ls "$VAULT"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md     # day notes not co
 - `ledger/plan.json` holds the budget buckets, each tag's meaning and its budget.
 - Quote amounts from the line you found; for any **total**, run `lw ledger sum` (rule 5).
 - A day note at the vault root that is not yet in `bookkeeping.md` is not counted by `lw ledger sum` until the user
-  runs `lw ledger collect` (the **lw-bookkeeping** skill). Say so if the question covers that day.
+  runs `lw ledger collect` (the **lw:bookkeeping** skill). Say so if the question covers that day.
 - Receipt photos: `ledger/receipts/` (inbox) and `storage/receipts/` (imported); see Recipe E.
-- A weekly or monthly review page belongs to the **lw-finance-review** skill.
+- A weekly or monthly review page belongs to the **lw:finance-review** skill.
 
 ## Recipe E: stored files (`storage/`)
 
@@ -192,7 +192,7 @@ there only points you to the real page.
 
 - Lead with the answer, then the evidence: one line per hit with its **path** and **trust level**.
 - If the wiki has nothing but a note does, say exactly that ("not in your wiki; your note `notes/IPsec.md` covers
-  it, unreviewed") and offer to ingest it (the **lw-ingest-router** skill; it routes notes to its notes-ingest guide).
+  it, unreviewed") and offer to ingest it (the **lw:ingest** skill; it routes notes to its notes-ingest guide).
 - If nothing anywhere matches, say which stores you searched and which words you tried.
 - If a staged (`cs-...`) result or a `note:` line appeared, say the content is unreviewed (rule 6).
 
@@ -200,9 +200,13 @@ there only points you to the real page.
 
 | The user wants to | Skill |
 |---|---|
-| A synthesized answer with citations | `lw-ask` |
-| Add a source, ingest hand notes with images, or store an HTML page | `lw-ingest-router` |
-| Tidy and push Obsidian notes | `lw-notes-sync` |
-| Collect day notes, read receipts | `lw-bookkeeping` |
-| A weekly / monthly spending review page | `lw-finance-review` |
-| Phone sync, hub, conflicts | `lw-phone-sync` |
+| A synthesized answer with citations | `lw:ask` |
+| Add a source, ingest hand notes with images, or store an HTML page | `lw:ingest` |
+| Tidy and push Obsidian notes | `lw:notes-sync` |
+| Collect day notes, read receipts | `lw:bookkeeping` |
+| A weekly / monthly spending review page | `lw:finance-review` |
+| Phone sync, hub, conflicts | `lw:phone-sync` |
+| Review, commit, discard or undo a changeset; history of a page | `lw:review` |
+| Vault health, lint warnings, locks, PC sync, stats | `lw:vault-health` |
+| Save a quick note | `lw:note` |
+| What the wiki learned this week, an HTML copy of the wiki | `lw:digest` |

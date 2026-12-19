@@ -1,5 +1,5 @@
 ---
-name: lw-notes-sync
+name: notes-sync
 description: >-
   Tidy and sync notes and bookkeeping the user wrote directly in Obsidian inside their lw (llmwiki) vault, on the phone
   or on a PC: move notes Obsidian left at the vault root into notes/, put pasted images beside the note that embeds them
@@ -9,7 +9,7 @@ description: >-
   shell (Claude Code, Codex, Antigravity).
 ---
 
-# lw-notes-sync: put hand-written notes on the remote vault, without ingesting them
+# lw:notes-sync: put hand-written notes on the remote vault, without ingesting them
 
 The user writes notes and bookkeeping directly in Obsidian (on the phone, or on a PC), not through `lw`. Obsidian puts
 a new note wherever the user is, often the **vault root**, and with the recommended attachment setting
@@ -26,7 +26,7 @@ Follow this procedure exactly.
 
 ## Rules you must not break
 
-1. **Never ingest.** No `lw ingest`, no `lw tool`. If the user wants a note compiled, that is the `lw-ingest-router`
+1. **Never ingest.** No `lw ingest`, no `lw tool`. If the user wants a note compiled, that is the `lw:ingest`
    skill (its notes-ingest guide), on their say-so, later.
 2. **Never change a file's text or name.** No typo fixes, no frontmatter, no renames, no link rewrites. You only
    *move* files, keeping their names, and only as Step 2 allows. Every move uses `mv -n` (never overwrite).
