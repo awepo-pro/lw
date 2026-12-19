@@ -1,13 +1,9 @@
----
-name: ask
-description: >-
-  Answer questions from the user's lw (llmwiki) vault using your own model — lw calls no model and needs no API key.
-  Use when the user says "ask my wiki/vault …", "what does my vault/notes say about …", "lw query …", "search my lw notes for …",
-  or when lw query fails with a provider error. You explore the vault read-only through `lw tool --ask` and synthesize a cited
-  answer. Works in any agent with a shell (Claude Code, Codex, Antigravity).
----
+> Part of the **lw:find** skill (`../SKILL.md` decides when this guide applies). Route: the user wants a synthesized, cited answer.
 
-# lw:ask — answer questions from an lw vault yourself
+# Answer a question from the vault yourself
+
+Only for a question that wants an explanation. To find or locate something (notes, a file, a purchase), go back to
+`../SKILL.md`: the steps below do not search `notes/`.
 
 lw compiles immutable sources into a cross-linked markdown wiki where every claim cites its source. When lw's own
 model is unavailable (e.g. provider access error or no configured key), or when answering directly from within an agent
@@ -47,20 +43,6 @@ v2.53.0+, stop and tell the user `lw query --prepare` needs v2.53.0.
 If the user specifies a vault path, pass `--vault <path>` (e.g. `LW query --vault <path> --prepare "..."` and
 `LW tool --vault <path> --ask ...`). Otherwise, omit `--vault` to run from the current directory or rely on the
 configured `[vault] path`.
-
-## Quick lookups (no brief)
-
-When the user only wants to FIND or READ a wiki page ("where is my page on X", "show me the page on Y", "which
-pages mention Z") and not a synthesized answer, skip the brief:
-
-```bash
-LW search [--vault <path>] <words>        # ranked committed pages with a snippet; exit 1 = no match
-LW show [--vault <path>] [--links] <page> # one page by path, basename, title or alias
-```
-
-Report what they print. Both are read-only, need no key, and exist from `lw v2.66.0` (check `LW version`; on an older
-lw, use the normal procedure). They see committed wiki pages only, not `notes/` or `raw/`. For any real question,
-follow Step 2 onward as before.
 
 ## Step 2 — prepare the brief
 
@@ -135,7 +117,7 @@ Wire names work too (e.g. `wiki_search` = `wiki.search`). Only read-only ask too
 hint: the provider refused access (HTTP 429). An agent with its own model can still answer from this vault: lw query --prepare "<your question>"
 ```
 
-In those situations, or whenever the user asks an external agent directly, this skill takes over: the agent acts as the model, reading the vault read-only without needing any lw LLM API key.
+In those situations, or whenever the user asks an external agent directly, this guide takes over: the agent acts as the model, reading the vault read-only without needing any lw LLM API key.
 
 ## MCP alternative
 

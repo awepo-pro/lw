@@ -100,6 +100,6 @@ Not this skill. Hand off to **lw:ingest** and pass it the note ids or paths the 
 | The user wants | Skill |
 |---|---|
 | ingest notes into the wiki | lw:ingest |
-| find something they wrote | lw:search |
+| find something they wrote | lw:find |
 | bookkeeping lines (money) | lw:bookkeeping |
-| tidy notes written on the phone | lw:notes-sync |
+| tidy notes written on the phone | lw:sync |

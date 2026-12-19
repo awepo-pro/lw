@@ -107,4 +107,4 @@ changeset is not in it. Give the user the `index.html` path; for another device,
 | history of one page or commit, undo | lw:review |
 | revision cards from yesterday's changes | lw:flashcards |
 | vault size, stale pages, orphans | lw:vault-health (`lw stats`) |
-| a cited answer to a question | lw:ask |
+| a cited answer to a question | lw:find |
