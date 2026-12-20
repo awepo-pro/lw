@@ -1,5 +1,5 @@
 ---
-name: cctv
+name: service
 description: >-
   Log, search, update and review CCTV technician jobs and site notes inside the user's lw (llmwiki) Obsidian vault
   under notes/cctv/. Use when the user says "new job: ...", "log a CCTV job", "what did I do at X", "jobs at X",
@@ -8,7 +8,7 @@ description: >-
   Code, Codex, Antigravity).
 ---
 
-# lw:cctv: CCTV job log and site notes
+# cctv:service: CCTV job log and site notes
 
 Jobs and site notes live inside the Obsidian vault under `notes/cctv/`, outside the curated wiki (`notes/` is ignored
 by `lw search` and `lw lint`). `scripts/jobs.py` creates notes, filters them, totals amounts in MOP, and checks for
@@ -65,7 +65,7 @@ EOF
 python3 "$SKILL/scripts/jobs.py" check --dir "$D"
 ```
 
-Useful flags: `--end YYYY-MM-DD`, `--time "09:00-11:00"`, `--no-site`, `--kind project` (a 工程: follow `lw:cctv-project`), `--status pending|partial|paid|cancelled`, `--paid-on YYYY-MM-DD`.
+Useful flags: `--end YYYY-MM-DD`, `--time "09:00-11:00"`, `--no-site`, `--kind project` (a 工程: follow `cctv:project`), `--status pending|partial|paid|cancelled`, `--paid-on YYYY-MM-DD`.
 `jobs.py new` prints the new vault-relative path (`jobs/2026/2026-03-05-harbour-mall-acme.md`) and never overwrites.
 
 **Photos:** resize outside the vault to at most 2000 px and strip metadata (including GPS), name `<stem>-NN.jpg`, move
@@ -149,8 +149,8 @@ Replace the example entries in `names.json` with the user's confirmed sites and 
 
 | The user wants | Skill |
 |---|---|
-| log, search, update CCTV jobs or site notes | lw:cctv |
-| record a 工程 (project: installation, new shop, dismantling, several visits) | lw:cctv-project |
+| log, search, update CCTV jobs or site notes | cctv:service |
+| record a 工程 (project: installation, new shop, dismantling, several visits) | cctv:project |
 | personal expenses (`bookkeeping.md`) | lw:bookkeeping |
 | quick general inbox note (`notes/`) | lw:note |
 | search across the whole vault | lw:find |

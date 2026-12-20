@@ -3,6 +3,7 @@
   "owner": { "name": "awepo-pro" },
   "metadata": { "description": "Agent skills for lw (llmwiki)." },
   "plugins": [
-    { "name": "lw", "source": "./plugin", "description": "Work with an lw vault: ingest, search, review, sync, bookkeeping." }
+    { "name": "lw", "source": "./plugin", "description": "Work with an lw vault: ingest, search, review, sync, bookkeeping." },
+    { "name": "cctv", "source": "./plugin-cctv", "description": "CCTV technician job log in an lw vault: service calls, 工程 (projects), payments and site notes." }
   ]
 }

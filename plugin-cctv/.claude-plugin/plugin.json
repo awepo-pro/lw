@@ -1,0 +1,5 @@
+{
+  "name": "cctv",
+  "description": "CCTV technician job log in an lw vault: service calls, 工程 (projects), payments and site notes.",
+  "author": { "name": "awepo-pro" }
+}
