@@ -4,7 +4,7 @@ description: >-
   Record a CCTV project (工程: installation, new shop, dismantling an old shop, relocation, or a repair that takes
   several visits) in the user's lw (llmwiki) Obsidian vault under notes/cctv/. Use when the user says "record this
   工程", "new 工程", "this is a 工程", "add this visit to the 工程", "that service call is really a 工程, move it",
-  "拆舊舖", "裝 cam 工程", "list my 工程", or pastes a table or screenshot of visits (date, technician, description).
+  "拆舊舖", "拆防盜", "裝 cam 工程", "list my 工程", or pastes a table or screenshot of visits (date, technician, description).
   One 工程 is one note with a table of visits, written in English. For a single service call, payments or site notes
   use lw:cctv. Works in any agent with a shell (Claude Code, Codex, Antigravity).
 ---
@@ -20,7 +20,7 @@ it uses `jobs.py` of `lw:cctv`. The rules of `lw:cctv` apply here too; read `../
 | It is a 工程 | It is a service call |
 |---|---|
 | install or add cameras, access points, access control | one visit for one fault |
-| a new shop, or dismantling an old shop (拆舊舖) | add or delete users, change a password, sync time |
+| a new shop, dismantling an old shop (拆舊舖), or removing a shop's security system (拆防盜), even in one visit | add or delete users, change a password, sync time |
 | move equipment to another room | check or clean equipment |
 | one job that needs several visits, even if it began as a fault | a follow-up visit that closes a small fault |
 
