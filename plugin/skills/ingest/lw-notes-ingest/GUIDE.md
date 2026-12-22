@@ -127,6 +127,9 @@ note under `raw/notes/` and clears it from `--pending` exactly like `--note <id>
   `LW note list --vault V` to find the exact name if it does not; more than one candidate: ask.
 - **"All my notes" / "my pending notes":** `LW note list --pending --vault V` prints one note per line as
   `<id>  <age>  <first line>`; the path is `V/notes/<id>.md`.
+- **`V/notes/archived/` is off limits unless the user names the note.** It holds unfinished notes the user does not
+  intend to finish. `--pending` does not list them; do not add them from a folder listing or a search. A named one is
+  a note not directly in `notes/` (next item): Step 2b moves it back with its images.
 - A note **not directly in `notes/`**: at the vault root, in another vault folder (`Clippings/`), or **outside the
   vault** (a chat export or download, e.g. `~/Downloads/short selling.md`). Keep its current path for now; Step 2b
   moves it into `notes/`.

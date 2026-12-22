@@ -27,6 +27,8 @@ able to finish the cards in 5 to 10 minutes.
 4. **Notes are unreviewed.** If a note states something you are confident is wrong, do not write a card that
    teaches it. Write a correction card instead (format in Step 4) so the user sees what to fix.
 5. **No money.** Skip the ledger, `bookkeeping.md`, day notes and anything about spending.
+6. **No archived notes.** Skip `notes/archived/`: unfinished notes the user has given up on (the exam is over, for
+   example). Moving a note there makes it look new in git history; it is not something they studied that day.
 
 ## Step 0: find lw and the vault
 
@@ -62,7 +64,7 @@ complete record, including notes that were never ingested.
 ```bash
 git -C "$VAULT" log --since="$DAY 00:00" --until="$NEXT 00:00" --name-only --format= \
   | sort -u | grep -E '\.md$' \
-  | grep -v -E '^(ledger|storage|\.obsidian|\.llmwiki|\.trash)/' \
+  | grep -v -E '^(ledger|storage|notes/archived|\.obsidian|\.llmwiki|\.trash)/' \
   | grep -v -E '^(bookkeeping|index|wikilinks|log|SCHEMA|curator-memory)\.md$' \
   | grep -v -E '^[0-9]{4}-[0-9]{2}(-[0-9]{2})?\.md$' \
   | grep -v -E '\.conflict-|\.orig$' \
@@ -76,7 +78,7 @@ If the list is empty, nothing was studied that day. Find the last day that has s
 offer to make cards for it. Do not switch days on your own:
 
 ```bash
-git -C "$VAULT" log -1 --before="$DAY 00:00" --format=%ad --date=short -- notes wiki raw
+git -C "$VAULT" log -1 --before="$DAY 00:00" --format=%ad --date=short -- notes wiki raw ':(exclude)notes/archived'
 ```
 
 If the vault has no `.git` folder, fall back to `LW digest --since "$DAY" --until "$NEXT"`. It lists wiki pages and
