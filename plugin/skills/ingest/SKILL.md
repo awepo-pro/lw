@@ -64,7 +64,7 @@ matches:
 | 1 | a URL, a PDF, a folder of sources (no `.html` in it), plain text, or `recompile raw/…` | source |
 | 2 | an `.html` / `.htm` file | **store**, unless rule 3 applies |
 | 3 | an `.html` file the user explicitly wants **read into the wiki** ("ingest the article in this page") | source, only if its text survives: `LW ingest --dry-run "<file>" --vault V` must report a size close to the page's visible text, not ~1 KB for a large file. A page that draws its content with JavaScript fails this: tell the user, store it instead, and ask for the text as markdown |
-| 4 | an `.md` id from `LW note list --pending`, or a note **inside the vault** (`notes/`, the root, `Clippings/`, any folder) | notes |
+| 4 | an `.md` id from `LW note list --pending`, or a note **inside the vault** (`notes/`, the root, `Clippings/`, any folder) | notes. A note in `notes/archived/` (unfinished, given up on) only when the request names that note; "all my notes" or a folder never includes it |
 | 5 | an `.md` that embeds images Obsidian-style (`![[…]]`, `Pasted image …`) or relies on images beside it | notes |
 | 6 | an `.md` **chat export** (frontmatter `source:` or a `**Link:**` line with a chat URL such as gemini.google.com / chatgpt.com / claude.ai/chat, or `## User:` / `## User —` / `## Assistant` turns) whose chat URL appears in a note of this request (row 4 or 5) | **companion** of that note: notes route, guide Step 2d. It goes to `raw/articles/` (never `notes/`, no `title:` edit) in the note's changeset, and the note gets a link to it beside the URL |
 | 6b | a chat export no note in the request links to | source (it is a reference, not the user's writing; it lands in `raw/articles/`) |

@@ -67,6 +67,10 @@ is a candidate for Step 2.
 
 ## Step 2: move what Obsidian scattered
 
+`notes/archived/` is a folder the user keeps on purpose: unfinished notes they do not intend to finish, with their
+images. It syncs like any note. Never move anything out of it; putting notes into it is
+the `lw:archive` skill, when the user asks.
+
 Do these in order. Below, `N` is a file name and `enc(N)` is `N` with spaces as `%20`.
 
 **2a. Root notes go to `notes/`.** For each root `X.md` (not one of lw's four):
@@ -176,6 +180,7 @@ Report in this shape, short:
 - **Moved:** `from -> to` for each note and image.
 - **Left for you:** every STOP / ASK path and why, images left at the root, `missing:` images, conflict copies, and
   the Obsidian setting if it is wrong.
-- **Not ingested (by design):** the pending notes. Say "say `ingest note <id>` when one is finished".
+- **Not ingested (by design):** the pending notes. Say "say `ingest note <id>` when one is finished". Do not list
+  `notes/archived/` here.
 
 Never claim "synced" unless Step 5 showed `ahead 0`.

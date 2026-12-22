@@ -50,6 +50,7 @@ wiki: what is …", or `lw query` failed).
 | **Source** | `raw/**` | Immutable copy of what was ingested (article, paper, note). True to the source, not curated. |
 | **Staged** | anything marked `(staged in cs-..., unreviewed)` | Proposed by an agent, not yet reviewed. Say so. |
 | **Personal** | `notes/`, day notes, `bookkeeping.md` | Written by the user by hand. May be unfinished, wrong or a stub. Not reviewed. |
+| **Archived** | `notes/archived/` | A personal note the user left unfinished and does not intend to finish. Weakest level: say "archived, unfinished" with the hit, and do not offer to ingest it. |
 
 ## Step 0: find lw and the vault (once)
 
@@ -136,6 +137,8 @@ rg -n -i -C2 '<pattern>' "$VAULT/notes" --glob '*.md'    # with context lines
 - Filenames are human titles with spaces (`notes/IPsec.md`, `notes/firewall types.md`): quote them.
 - `Pasted image *.png` files are images embedded by `![[...]]`; read an image only when the note's text is not
   enough and your agent can see images.
+- `notes/archived/` holds unfinished notes the user gave up on. The `rg` commands above search it; `lw note list` does
+  not show it.
 - A note that was ingested also exists as `raw/notes/<slug>.md`; prefer the wiki page built from it (Recipe A) and
   mention the note as the user's original.
 - Notes are **Personal** trust: they may be a stub, a link dump, or half a thought. Say so.
@@ -216,5 +219,6 @@ there only points you to the real page.
 | Review, commit, discard or undo a changeset; history of a page | `lw:review` |
 | Vault health, lint warnings, locks, PC sync, stats | `lw:vault-health` |
 | Save a quick note | `lw:note` |
+| Put away notes they will not finish | `lw:archive` |
 | Log, search or update CCTV jobs and site notes | `cctv:service` (a 工程: `cctv:project`) |
 | What the wiki learned this week, an HTML copy of the wiki | `lw:digest` |
