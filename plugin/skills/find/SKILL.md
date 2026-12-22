@@ -219,5 +219,6 @@ there only points you to the real page.
 | Review, commit, discard or undo a changeset; history of a page | `lw:review` |
 | Vault health, lint warnings, locks, PC sync, stats | `lw:vault-health` |
 | Save a quick note | `lw:note` |
+| Put away notes they will not finish | `lw:archive` |
 | Log, search or update CCTV jobs and site notes | `cctv:service` (a 工程: `cctv:project`) |
 | What the wiki learned this week, an HTML copy of the wiki | `lw:digest` |

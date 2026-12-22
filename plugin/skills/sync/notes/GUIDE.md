@@ -68,7 +68,8 @@ is a candidate for Step 2.
 ## Step 2: move what Obsidian scattered
 
 `notes/archived/` is a folder the user keeps on purpose: unfinished notes they do not intend to finish, with their
-images. It syncs like any note. Never move anything out of it, and never move a note into it unless the user names it.
+images. It syncs like any note. Never move anything out of it; putting notes into it is
+the `lw:archive` skill, when the user asks.
 
 Do these in order. Below, `N` is a file name and `enc(N)` is `N` with spaces as `%20`.
 

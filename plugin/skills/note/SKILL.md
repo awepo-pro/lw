@@ -101,6 +101,7 @@ Not this skill. Hand off to **lw:ingest** and pass it the note ids or paths the 
 |---|---|
 | ingest notes into the wiki | lw:ingest |
 | find something they wrote | lw:find |
+| put away notes they will not finish | lw:archive |
 | bookkeeping lines (money) | lw:bookkeeping |
 | CCTV job logs and site notes | cctv:service |
 | tidy notes written on the phone | lw:sync |
